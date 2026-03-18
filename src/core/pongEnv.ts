@@ -11,6 +11,7 @@ import type {
   Vec2
 } from './types';
 
+// 默认 reward 设计为“鼓励左侧赢球并持续击球，惩罚空转和失分”。
 const DEFAULT_REWARD: RewardConfig = {
   scorePoint: 5,
   losePoint: -5,
@@ -18,15 +19,20 @@ const DEFAULT_REWARD: RewardConfig = {
   idleStep: -0.001
 };
 
+const INITIAL_BALL_SPEED = 520;
+const INITIAL_VERTICAL_SPEED_RANGE = 360;
+
+// 环境默认配置。
 const DEFAULT_CONFIG: PongEnvConfig = {
   width: 1280,
   height: 720,
   winningScore: 7,
   fixedDt: 1 / 60,
-  maxBallSpeed: 1100,
+  maxBallSpeed: 1250,
   reward: DEFAULT_REWARD
 };
 
+// 环境内部的完整可变状态。
 interface InternalState {
   leftScore: number;
   rightScore: number;
@@ -42,11 +48,13 @@ interface InternalState {
   trail: Vec2[];
 }
 
+// 训练与渲染共享的 Pong 环境。
 export class PongEnv {
   readonly config: PongEnvConfig;
   private readonly state: InternalState;
 
   constructor(config: Partial<PongEnvConfig> = {}) {
+    // 对 reward 做一层深合并，允许只覆盖其中几个字段。
     this.config = {
       ...DEFAULT_CONFIG,
       ...config,
@@ -67,13 +75,14 @@ export class PongEnv {
       rallyHits: 0,
       left: { x: 46, y: 0, width: 18, height: 124, speed: 620 },
       right: { x: this.config.width - 64, y: 0, width: 18, height: 124, speed: 620 },
-      ball: { x: 0, y: 0, radius: 12, vx: 440, vy: 180 },
+      ball: { x: 0, y: 0, radius: 12, vx: INITIAL_BALL_SPEED, vy: 220 },
       trail: []
     };
 
     this.reset();
   }
 
+  // 重置整局比赛，并返回左侧初始观测。
   reset(direction: PongAction = Math.random() > 0.5 ? 1 : -1): PongObservation {
     this.state.leftScore = 0;
     this.state.rightScore = 0;
@@ -89,6 +98,7 @@ export class PongEnv {
     return this.getObservation('left');
   }
 
+  // 以指定一侧的视角生成归一化观测。
   getObservation(side: PaddleSide): PongObservation {
     const self = side === 'left' ? this.state.left : this.state.right;
     const opponent = side === 'left' ? this.state.right : this.state.left;
@@ -105,6 +115,7 @@ export class PongEnv {
     };
   }
 
+  // 训练接口：推进一个固定时间步，并返回左侧视角的 step 结果。
   step(leftAction: PongAction, rightAction: PongAction): PongStepResult {
     if (!this.state.running) {
       return {
@@ -135,6 +146,7 @@ export class PongEnv {
     };
   }
 
+  // 导出当前完整状态，供渲染层直接使用。
   getSnapshot(): PongSnapshot {
     return {
       width: this.config.width,
@@ -155,6 +167,12 @@ export class PongEnv {
     };
   }
 
+  setPaddleSpeed(side: PaddleSide, speed: number): void {
+    if (side === 'left') this.state.left.speed = speed;
+    if (side === 'right') this.state.right.speed = speed;
+  }
+
+  // 渲染接口：按真实帧间隔推进，并切成多个小步保证碰撞稳定。
   tickVisual(leftAction: PongAction, rightAction: PongAction, dt: number): void {
     if (!this.state.running) return;
 
@@ -166,22 +184,28 @@ export class PongEnv {
     }
   }
 
+  // 推进一个时间步，返回这一小步给左侧策略的 reward。
   private applyStep(leftAction: PongAction, rightAction: PongAction, dt = this.config.fixedDt): number {
     const { left, right, ball } = this.state;
+    // reward 以左侧为主视角：空转先给微小惩罚，后面再叠加击球/得分结果。
     let reward = this.config.reward.idleStep;
     let scorer: PaddleSide | null = null;
 
+    // 先根据动作更新球拍位置，并限制在场地内。
     left.y += left.speed * dt * leftAction;
     right.y += right.speed * dt * rightAction;
     left.y = this.clamp(left.y, 18, this.config.height - left.height - 18);
     right.y = this.clamp(right.y, 18, this.config.height - right.height - 18);
 
+    // 记录残影轨迹，仅用于渲染表现。
     this.state.trail.push({ x: ball.x, y: ball.y });
     if (this.state.trail.length > 12) this.state.trail.shift();
 
+    // 更新球的位置。
     ball.x += ball.vx * dt;
     ball.y += ball.vy * dt;
 
+    // 上下边界反弹。
     if (ball.y - ball.radius <= 16) {
       ball.y = 16 + ball.radius;
       ball.vy *= -1;
@@ -192,14 +216,17 @@ export class PongEnv {
       ball.vy *= -1;
     }
 
+    // 只有左侧击球会被计入 reward；右侧碰撞只更新物理状态。
     reward += this.handlePaddleBounce(left, 'left');
     this.handlePaddleBounce(right, 'right');
 
+    // 判断哪一侧得分。
     if (ball.x + ball.radius < 0) scorer = 'right';
     if (ball.x - ball.radius > this.config.width) scorer = 'left';
 
     if (scorer !== null) {
       this.handleScore(scorer);
+      // 左侧得分加分，右侧得分则视为左侧失分惩罚。
       reward += scorer === 'left' ? this.config.reward.scorePoint : this.config.reward.losePoint;
     }
 
@@ -210,6 +237,7 @@ export class PongEnv {
     return reward;
   }
 
+  // 处理球与球拍的碰撞，并在左侧成功击球时返回奖励。
   private handlePaddleBounce(paddle: PaddleState, side: PaddleSide): number {
     const ball = this.state.ball;
     if (
@@ -223,11 +251,12 @@ export class PongEnv {
       const baseSpeed = Math.min(Math.hypot(ball.vx, ball.vy) * 1.045, this.config.maxBallSpeed);
       const direction = side === 'left' ? 1 : -1;
 
+      // 击中球拍不同位置会产生不同反弹角度，并逐渐加快球速。
       ball.vx = Math.cos(bounceAngle) * baseSpeed * direction;
       ball.vy = Math.sin(bounceAngle) * baseSpeed;
       ball.x = side === 'left' ? paddle.x + paddle.width + ball.radius : paddle.x - ball.radius;
 
-      this.state.speedMultiplier = Math.min(baseSpeed / 440, 2.5);
+      this.state.speedMultiplier = Math.min(baseSpeed / INITIAL_BALL_SPEED, 2.5);
       this.state.rallyHits += 1;
 
       return side === 'left' ? this.config.reward.hitBall : 0;
@@ -236,6 +265,7 @@ export class PongEnv {
     return 0;
   }
 
+  // 处理得分、终局判断以及下一球发球方向。
   private handleScore(scorer: PaddleSide): void {
     if (scorer === 'left') this.state.leftScore += 1;
     if (scorer === 'right') this.state.rightScore += 1;
@@ -253,16 +283,18 @@ export class PongEnv {
     this.resetBall(scorer === 'left' ? -1 : 1);
   }
 
+  // 把球重置到中场，并朝失分方重新发球。
   private resetBall(direction: PongAction): void {
     this.state.ball.x = this.config.width / 2;
     this.state.ball.y = this.config.height / 2;
-    this.state.ball.vx = 440 * direction;
-    this.state.ball.vy = (Math.random() * 280 - 140) || 120;
+    this.state.ball.vx = INITIAL_BALL_SPEED * direction;
+    this.state.ball.vy = (Math.random() * INITIAL_VERTICAL_SPEED_RANGE - INITIAL_VERTICAL_SPEED_RANGE / 2) || 140;
     this.state.speedMultiplier = 1;
     this.state.trail = [];
   }
 
   private clamp(value: number, min: number, max: number): number {
+    // 通用区间裁剪。
     return Math.max(min, Math.min(max, value));
   }
 }
