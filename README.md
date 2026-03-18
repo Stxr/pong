@@ -9,6 +9,7 @@
 - `src/core/pongEnv.ts`: 训练环境核心，暴露 `reset()`、`step()`、`getObservation()`、`getSnapshot()`
 - `src/core/renderer.ts`: 纯渲染层，只消费快照
 - `src/agents/`: 放不同算法的策略包装器
+- `src/trainers/genetic/`: 遗传算法训练器、种群评估和进化逻辑
 - `src/app.ts`: 浏览器演示入口，用于手玩和观察 agent 行为
 
 ## 为什么可以继续用 TypeScript
@@ -66,6 +67,12 @@ while (true) {
 - 每轮生成一批个体
 - 用多局对战积分做 fitness
 - 选择、交叉、变异后进入下一代
+
+当前已经补了一版最小可运行实现：
+
+- 参数化策略基因：`deadZone`、`trackingWeight`、`velocityWeight`、`homeBias`、`homeTarget`
+- 训练器：`GeneticTrainer`
+- 页面入口：点击 `Train GA`，训练完成后可直接让左侧使用最佳基因策略
 
 ### 工程化
 

@@ -1,7 +1,8 @@
-import { RuleBasedAgent } from './agents';
+import { ParameterizedRuleAgent, RuleBasedAgent, type RuleGenome } from './agents';
 import { PongEnv } from './core/pongEnv';
 import { PongRenderer } from './core/renderer';
 import type { Agent, PongAction } from './core/types';
+import { GeneticTrainer } from './trainers/genetic';
 
 type ControlMode = 'human-vs-agent' | 'agent-vs-agent';
 
@@ -35,6 +36,7 @@ export function createApp(root: HTMLElement): void {
           <select data-left-agent>
             <option value="human">Human</option>
             <option value="rule">Rule-based</option>
+            <option value="genetic">Genetic best</option>
           </select>
         </label>
         <label class="field">
@@ -44,6 +46,7 @@ export function createApp(root: HTMLElement): void {
           </select>
         </label>
         <button class="primary" data-action="restart">Restart</button>
+        <button class="secondary" data-action="train-genetic">Train GA</button>
       </section>
 
       <section class="arena-wrap">
@@ -63,6 +66,13 @@ export function createApp(root: HTMLElement): void {
           <li><code>agents/</code> 用来放策略、进化个体和训练后的模型包装器。</li>
           <li>浏览器界面只是演示层，训练逻辑可以继续留在 TypeScript。</li>
         </ul>
+        <div class="training-card">
+          <div class="training-head">
+            <strong>Genetic Baseline</strong>
+            <span data-train-status>Idle</span>
+          </div>
+          <pre data-train-output>点击 "Train GA" 运行 6 代遗传算法，训练左侧参数化策略去对抗右侧规则基线。</pre>
+        </div>
       </section>
     </main>
   `;
@@ -75,20 +85,40 @@ export function createApp(root: HTMLElement): void {
   const leftAgentSelect = root.querySelector<HTMLSelectElement>('[data-left-agent]');
   const rightAgentSelect = root.querySelector<HTMLSelectElement>('[data-right-agent]');
   const restartButton = root.querySelector<HTMLButtonElement>('[data-action="restart"]');
+  const trainButton = root.querySelector<HTMLButtonElement>('[data-action="train-genetic"]');
+  const trainingStatusEl = root.querySelector<HTMLElement>('[data-train-status]');
+  const trainingOutputEl = root.querySelector<HTMLElement>('[data-train-output]');
 
-  if (!canvas || !leftScoreEl || !rightScoreEl || !speedEl || !modeSelect || !leftAgentSelect || !rightAgentSelect || !restartButton) {
+  if (
+    !canvas ||
+    !leftScoreEl ||
+    !rightScoreEl ||
+    !speedEl ||
+    !modeSelect ||
+    !leftAgentSelect ||
+    !rightAgentSelect ||
+    !restartButton ||
+    !trainButton ||
+    !trainingStatusEl ||
+    !trainingOutputEl
+  ) {
     throw new Error('UI bootstrap failed');
   }
 
   const env = new PongEnv();
   const renderer = new PongRenderer(canvas);
   const defaultAgent = new RuleBasedAgent();
+  const trainer = new GeneticTrainer();
   const keys = new Set<string>();
   let mode: ControlMode = 'human-vs-agent';
+  let bestGenome: RuleGenome | null = null;
+  let bestGeneticAgent: Agent | null = null;
+  let training = false;
 
   const resolveAgent = (side: 'left' | 'right'): Agent | null => {
     const selected = side === 'left' ? leftAgentSelect.value : rightAgentSelect.value;
     if (selected === 'human') return null;
+    if (selected === 'genetic') return bestGeneticAgent;
     return defaultAgent;
   };
 
@@ -111,6 +141,16 @@ export function createApp(root: HTMLElement): void {
     renderer.render(env.getSnapshot());
   };
 
+  const renderGenomeSummary = (genome: RuleGenome): string => {
+    return [
+      `deadZone=${genome.deadZone.toFixed(3)}`,
+      `trackingWeight=${genome.trackingWeight.toFixed(3)}`,
+      `velocityWeight=${genome.velocityWeight.toFixed(3)}`,
+      `homeBias=${genome.homeBias.toFixed(3)}`,
+      `homeTarget=${genome.homeTarget.toFixed(3)}`
+    ].join('\n');
+  };
+
   modeSelect.addEventListener('change', () => {
     mode = modeSelect.value as ControlMode;
     leftAgentSelect.value = mode === 'agent-vs-agent' ? 'rule' : 'human';
@@ -119,6 +159,39 @@ export function createApp(root: HTMLElement): void {
   });
 
   restartButton.addEventListener('click', restart);
+  trainButton.addEventListener('click', async () => {
+    if (training) return;
+
+    training = true;
+    trainButton.disabled = true;
+    trainingStatusEl.textContent = 'Training';
+    trainingOutputEl.textContent = '初始化种群并开始评估...\n';
+
+    const report = await trainer.train((generationReport) => {
+      trainingOutputEl.textContent =
+        `generation=${generationReport.generation}\n` +
+        `bestFitness=${generationReport.best.fitness.toFixed(3)}\n` +
+        `averageFitness=${generationReport.averageFitness.toFixed(3)}\n` +
+        `wins=${generationReport.best.wins}/${trainer.config.evaluationMatches}\n` +
+        `averageRally=${generationReport.best.averageRally.toFixed(2)}\n\n` +
+        renderGenomeSummary(generationReport.best.genome);
+    });
+
+    bestGenome = report.best.genome;
+    bestGeneticAgent = new ParameterizedRuleAgent(bestGenome, 'Genetic best');
+    leftAgentSelect.value = 'genetic';
+    trainingStatusEl.textContent = `Done (Gen ${report.generation})`;
+    trainingOutputEl.textContent =
+      `训练完成，已把最佳个体挂到左侧策略。\n\n` +
+      `bestFitness=${report.best.fitness.toFixed(3)}\n` +
+      `averageFitness=${report.averageFitness.toFixed(3)}\n` +
+      `wins=${report.best.wins}/${trainer.config.evaluationMatches}\n` +
+      `averageRally=${report.best.averageRally.toFixed(2)}\n\n` +
+      renderGenomeSummary(report.best.genome);
+    training = false;
+    trainButton.disabled = false;
+    restart();
+  });
 
   window.addEventListener('keydown', (event) => {
     const key = event.key.toLowerCase();

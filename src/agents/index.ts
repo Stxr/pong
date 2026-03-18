@@ -1,2 +1,3 @@
 export { RandomAgent } from './randomAgent';
-export { RuleBasedAgent } from './ruleBasedAgent';
+export { ParameterizedRuleAgent, RuleBasedAgent } from './ruleBasedAgent';
+export type { RuleGenome } from './ruleBasedAgent';
