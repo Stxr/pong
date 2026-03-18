@@ -2,6 +2,10 @@
 
 一个适合学习强化学习、遗传算法和策略优化的 TypeScript Pong 工程骨架。
 
+## 文档
+
+- [遗传算法训练说明](./docs/genetic-algorithm.md)
+
 ## 为什么这次改造值得做
 
 原项目把 UI、物理、输入和对手 AI 都写在一个 `index.html` 里，不利于继续做训练实验。现在已经拆成下面几层：
@@ -67,6 +71,7 @@ while (true) {
 - 每轮生成一批个体
 - 用多局对战积分做 fitness
 - 选择、交叉、变异后进入下一代
+- 完整使用文档见 [docs/genetic-algorithm.md](./docs/genetic-algorithm.md)
 
 当前已经补了一版最小可运行实现：
 
