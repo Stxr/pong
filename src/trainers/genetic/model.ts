@@ -13,6 +13,7 @@ export interface SavedGeneticModel {
     averageFitness: number;
     wins: number;
     averageRally: number;
+    averageSteps: number;
   };
 }
 
@@ -32,7 +33,8 @@ export function buildSavedGeneticModel(
       bestFitness: report.best.fitness,
       averageFitness: report.averageFitness,
       wins: report.best.wins,
-      averageRally: report.best.averageRally
+      averageRally: report.best.averageRally,
+      averageSteps: report.best.averageSteps
     }
   };
 }

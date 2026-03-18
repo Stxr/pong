@@ -30,6 +30,8 @@ export interface GeneticCandidate {
   wins: number;
   // 平均每场对战的回合持续长度。
   averageRally: number;
+  // 平均每场比赛使用的步数，越低通常代表越快结束比赛。
+  averageSteps: number;
 }
 
 // 每一代训练结束后对外暴露的汇总信息。
@@ -116,10 +118,11 @@ function evaluateGenome(
   opponent: Agent,
   config: GeneticTrainingConfig
 ): GeneticCandidate {
-  // 适应度由逐步奖励、分差、回合持续性和胜利奖励共同组成。
+  // 适应度明确以赢球、分差和结束效率为核心。
   let totalFitness = 0;
   let wins = 0;
   let rallyTotal = 0;
+  let stepTotal = 0;
 
   for (let match = 0; match < config.evaluationMatches; match += 1) {
     const env = new PongEnv();
@@ -130,27 +133,30 @@ function evaluateGenome(
     while (!env.getSnapshot().finished && steps < config.maxStepsPerMatch) {
       const leftAction = leftAgent.act(env.getObservation('left'));
       const rightAction = opponent.act(env.getObservation('right'));
-      const result = env.step(leftAction, rightAction);
-      totalFitness += result.reward;
+      env.step(leftAction, rightAction);
       steps += 1;
     }
 
     const snapshot = env.getSnapshot();
     const scoreDelta = snapshot.leftScore - snapshot.rightScore;
-    const rallyScore = snapshot.rallyHits * 0.05;
-    const winBonus = snapshot.winner === 'left' ? 3 : 0;
+    const stepPenalty = (steps / config.maxStepsPerMatch) * 25;
+    const winBonus = snapshot.winner === 'left' ? 120 : -120;
+    const scoreBonus = scoreDelta * 24;
+    const pointsBonus = snapshot.leftScore * 6 - snapshot.rightScore * 10;
 
     if (snapshot.winner === 'left') wins += 1;
     rallyTotal += snapshot.rallyHits;
-    // 在环境即时奖励之外，再加入终局层面的综合奖励。
-    totalFitness += scoreDelta * 2 + rallyScore + winBonus;
+    stepTotal += steps;
+    // 明确惩罚拖长比赛，鼓励更快拿下对局。
+    totalFitness += winBonus + scoreBonus + pointsBonus - stepPenalty;
   }
 
   return {
     genome,
     fitness: totalFitness / config.evaluationMatches,
     wins,
-    averageRally: rallyTotal / config.evaluationMatches
+    averageRally: rallyTotal / config.evaluationMatches,
+    averageSteps: stepTotal / config.evaluationMatches
   };
 }
 

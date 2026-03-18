@@ -25,7 +25,8 @@ async function main(): Promise<void> {
         `best=${generationReport.best.fitness.toFixed(3)}`,
         `avg=${generationReport.averageFitness.toFixed(3)}`,
         `wins=${generationReport.best.wins}/${trainer.config.evaluationMatches}`,
-        `rally=${generationReport.best.averageRally.toFixed(2)}`
+        `rally=${generationReport.best.averageRally.toFixed(2)}`,
+        `steps=${generationReport.best.averageSteps.toFixed(1)}`
       ].join(' ')
     );
   });

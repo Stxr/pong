@@ -191,7 +191,8 @@ export function createApp(root: HTMLElement): void {
         `bestFitness=${generationReport.best.fitness.toFixed(3)}\n` +
         `averageFitness=${generationReport.averageFitness.toFixed(3)}\n` +
         `wins=${generationReport.best.wins}/${trainer.config.evaluationMatches}\n` +
-        `averageRally=${generationReport.best.averageRally.toFixed(2)}\n\n` +
+        `averageRally=${generationReport.best.averageRally.toFixed(2)}\n` +
+        `averageSteps=${generationReport.best.averageSteps.toFixed(1)}\n\n` +
         renderGenomeSummary(generationReport.best.genome);
     });
 
@@ -204,7 +205,8 @@ export function createApp(root: HTMLElement): void {
       `bestFitness=${report.best.fitness.toFixed(3)}\n` +
       `averageFitness=${report.averageFitness.toFixed(3)}\n` +
       `wins=${report.best.wins}/${trainer.config.evaluationMatches}\n` +
-      `averageRally=${report.best.averageRally.toFixed(2)}\n\n` +
+      `averageRally=${report.best.averageRally.toFixed(2)}\n` +
+      `averageSteps=${report.best.averageSteps.toFixed(1)}\n\n` +
       renderGenomeSummary(report.best.genome);
     training = false;
     trainButton.disabled = false;
