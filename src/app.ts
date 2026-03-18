@@ -237,8 +237,8 @@ export function createApp(root: HTMLElement): void {
         `generation=${generationReport.generation}\n` +
         `bestFitness=${generationReport.best.fitness.toFixed(3)}\n` +
         `averageFitness=${generationReport.averageFitness.toFixed(3)}\n` +
-        `wins=${generationReport.best.wins}/${trainer.config.evaluationMatches}\n` +
-        `averageRally=${generationReport.best.averageRally.toFixed(2)}\n` +
+        `record=${generationReport.best.wins}-${generationReport.best.draws}-${generationReport.best.losses}\n` +
+        `averageHits=${generationReport.best.averageHits.toFixed(1)}\n` +
         `averageSteps=${generationReport.best.averageSteps.toFixed(1)}\n\n` +
         renderGenomeSummary(generationReport.best.genome);
     });
@@ -251,8 +251,8 @@ export function createApp(root: HTMLElement): void {
       `训练完成，已把最佳个体挂到左侧策略。\n\n` +
       `bestFitness=${report.best.fitness.toFixed(3)}\n` +
       `averageFitness=${report.averageFitness.toFixed(3)}\n` +
-      `wins=${report.best.wins}/${trainer.config.evaluationMatches}\n` +
-      `averageRally=${report.best.averageRally.toFixed(2)}\n` +
+      `record=${report.best.wins}-${report.best.draws}-${report.best.losses}\n` +
+      `averageHits=${report.best.averageHits.toFixed(1)}\n` +
       `averageSteps=${report.best.averageSteps.toFixed(1)}\n\n` +
       renderGenomeSummary(report.best.genome);
     training = false;

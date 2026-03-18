@@ -43,6 +43,7 @@ interface InternalState {
   finished: boolean;
   winner: PaddleSide | null;
   rallyHits: number;
+  totalHits: number;
   left: PaddleState;
   right: PaddleState;
   ball: BallState;
@@ -74,6 +75,7 @@ export class PongEnv {
       finished: false,
       winner: null,
       rallyHits: 0,
+      totalHits: 0,
       left: { x: 46, y: 0, width: 18, height: 124, speed: this.config.maxPaddleSpeed },
       right: { x: this.config.width - 64, y: 0, width: 18, height: 124, speed: this.config.maxPaddleSpeed },
       ball: { x: 0, y: 0, radius: 12, vx: INITIAL_BALL_SPEED, vy: 220 },
@@ -93,6 +95,7 @@ export class PongEnv {
     this.state.finished = false;
     this.state.winner = null;
     this.state.rallyHits = 0;
+    this.state.totalHits = 0;
     this.state.left.y = this.config.height / 2 - this.state.left.height / 2;
     this.state.right.y = this.config.height / 2 - this.state.right.height / 2;
     this.resetBall(direction);
@@ -126,6 +129,7 @@ export class PongEnv {
         info: {
           scorer: null,
           rallyHits: this.state.rallyHits,
+          totalHits: this.state.totalHits,
           leftScore: this.state.leftScore,
           rightScore: this.state.rightScore
         }
@@ -141,6 +145,7 @@ export class PongEnv {
       info: {
         scorer: this.state.finished ? this.state.winner : null,
         rallyHits: this.state.rallyHits,
+        totalHits: this.state.totalHits,
         leftScore: this.state.leftScore,
         rightScore: this.state.rightScore
       }
@@ -161,6 +166,7 @@ export class PongEnv {
       leftScore: this.state.leftScore,
       rightScore: this.state.rightScore,
       rallyHits: this.state.rallyHits,
+      totalHits: this.state.totalHits,
       left: { ...this.state.left },
       right: { ...this.state.right },
       ball: { ...this.state.ball },
@@ -259,6 +265,7 @@ export class PongEnv {
 
       this.state.speedMultiplier = Math.min(baseSpeed / INITIAL_BALL_SPEED, 2.5);
       this.state.rallyHits += 1;
+      this.state.totalHits += 1;
 
       return side === 'left' ? this.config.reward.hitBall : 0;
     }

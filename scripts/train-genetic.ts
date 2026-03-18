@@ -31,8 +31,8 @@ async function main(): Promise<void> {
         `gen=${generationReport.generation}`,
         `best=${generationReport.best.fitness.toFixed(3)}`,
         `avg=${generationReport.averageFitness.toFixed(3)}`,
-        `wins=${generationReport.best.wins}/${trainer.config.evaluationMatches}`,
-        `rally=${generationReport.best.averageRally.toFixed(2)}`,
+        `record=${generationReport.best.wins}-${generationReport.best.draws}-${generationReport.best.losses}`,
+        `hits=${generationReport.best.averageHits.toFixed(1)}`,
         `steps=${generationReport.best.averageSteps.toFixed(1)}`
       ].join(' ')
     );

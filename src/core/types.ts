@@ -49,6 +49,7 @@ export interface PongStepResult {
   info: {
     scorer: PaddleSide | null;
     rallyHits: number;
+    totalHits: number;
     leftScore: number;
     rightScore: number;
   };
@@ -67,6 +68,7 @@ export interface PongSnapshot {
   leftScore: number;
   rightScore: number;
   rallyHits: number;
+  totalHits: number;
   left: PaddleState;
   right: PaddleState;
   ball: BallState;

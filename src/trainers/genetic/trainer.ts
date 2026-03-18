@@ -36,8 +36,14 @@ export interface GeneticCandidate {
   fitness: number;
   // 在评估对战中取得胜利的场次。
   wins: number;
-  // 平均每场对战的回合持续长度。
+  // 在评估对战中打平的场次。
+  draws: number;
+  // 在评估对战中失利的场次。
+  losses: number;
+  // 平均每场对战最后一个回合持续长度。
   averageRally: number;
+  // 平均每场对战的累计击球次数，更接近“总回合数”概念。
+  averageHits: number;
   // 平均每场比赛使用的步数，越低通常代表越快结束比赛。
   averageSteps: number;
 }
@@ -135,7 +141,10 @@ function evaluateGenome(
   // 适应度明确以赢球、分差和结束效率为核心。
   let totalFitness = 0;
   let wins = 0;
+  let draws = 0;
+  let losses = 0;
   let rallyTotal = 0;
+  let hitTotal = 0;
   let stepTotal = 0;
 
   for (let match = 0; match < config.evaluationMatches; match += 1) {
@@ -155,23 +164,37 @@ function evaluateGenome(
 
     const snapshot = env.getSnapshot();
     const scoreDelta = snapshot.leftScore - snapshot.rightScore;
-    const stepPenalty = (steps / config.maxStepsPerMatch) * 25;
-    const winBonus = snapshot.winner === 'left' ? 120 : -120;
+    const stepPenalty = (steps / config.maxStepsPerMatch) * 8;
+    const hitPenalty = snapshot.totalHits * 1.8;
+    const overTargetHitPenalty = Math.max(0, snapshot.totalHits - 100) * 3.2;
+    // 平局不应按失败重罚，否则大量超时对局会把搜索方向带偏。
+    const winBonus =
+      snapshot.winner === 'left'
+        ? 120
+        : snapshot.winner === 'right'
+          ? -120
+          : -20;
     const scoreBonus = scoreDelta * 24;
     const pointsBonus = snapshot.leftScore * 6 - snapshot.rightScore * 10;
 
     if (snapshot.winner === 'left') wins += 1;
+    else if (snapshot.winner === 'right') losses += 1;
+    else draws += 1;
     rallyTotal += snapshot.rallyHits;
+    hitTotal += snapshot.totalHits;
     stepTotal += steps;
-    // 明确惩罚拖长比赛，鼓励更快拿下对局。
-    totalFitness += winBonus + scoreBonus + pointsBonus - stepPenalty;
+    // 明确优先奖励赢球，同时强惩罚整场击球次数过多的“慢赢”或久拖不决。
+    totalFitness += winBonus + scoreBonus + pointsBonus - stepPenalty - hitPenalty - overTargetHitPenalty;
   }
 
   return {
     genome,
     fitness: totalFitness / config.evaluationMatches,
     wins,
+    draws,
+    losses,
     averageRally: rallyTotal / config.evaluationMatches,
+    averageHits: hitTotal / config.evaluationMatches,
     averageSteps: stepTotal / config.evaluationMatches
   };
 }
