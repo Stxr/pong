@@ -91,6 +91,7 @@ export interface PongEnvConfig {
   fixedDt: number;
   maxBallSpeed: number;
   maxPaddleSpeed: number;
+  hitSpeedGain: number;
   reward: RewardConfig;
 }
 

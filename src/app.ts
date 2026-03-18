@@ -12,6 +12,14 @@ import { GeneticTrainer, parseSavedGeneticModel } from './trainers/genetic';
 
 type ControlMode = 'human-vs-agent' | 'agent-vs-agent';
 
+function getConfiguredWinningScore(): number {
+  return Number.isFinite(__GENETIC_WINNING_SCORE__) ? __GENETIC_WINNING_SCORE__ : 7;
+}
+
+function getConfiguredHitSpeedGain(): number {
+  return Number.isFinite(__GENETIC_HIT_SPEED_GAIN__) ? __GENETIC_HIT_SPEED_GAIN__ : 0.045;
+}
+
 // 浏览器端演示入口：负责拼装 UI、环境、渲染器、控制和训练按钮。
 export function createApp(root: HTMLElement): void {
   root.innerHTML = `
@@ -30,41 +38,65 @@ export function createApp(root: HTMLElement): void {
         </div>
       </section>
 
-      <section class="panel-strip">
-        <label class="field">
-          <span>模式</span>
-          <select data-mode>
-            <option value="human-vs-agent">Human vs Agent</option>
-            <option value="agent-vs-agent">Agent vs Agent</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>左侧策略</span>
-          <select data-left-agent>
-            <option value="human">Human</option>
-            <option value="rule">Rule-based</option>
-            <option value="genetic">Genetic best</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>右侧策略</span>
-          <select data-right-agent>
-            <option value="rule">Rule-based</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>难度</span>
-          <select data-difficulty>
-            <option value="easy">Easy</option>
-            <option value="medium" selected>Medium</option>
-            <option value="hard">Hard</option>
-          </select>
-        </label>
-        <button class="primary" data-action="restart">Restart</button>
-        <button class="secondary" data-action="train-genetic">Train GA</button>
-        <button class="secondary" data-action="load-latest-model">Load Latest Model</button>
-        <button class="secondary" data-action="import-model">Import Model JSON</button>
-        <input data-model-file type="file" accept="application/json" hidden />
+      <section class="control-board">
+        <section class="side-panel side-panel-left">
+          <div class="side-panel-head">
+            <strong>左侧控制</strong>
+            <span>Player A</span>
+          </div>
+          <label class="field">
+            <span>左侧策略</span>
+            <select data-left-agent>
+              <option value="human">Human</option>
+              <option value="rule">Rule-based</option>
+              <option value="genetic">Genetic model</option>
+            </select>
+          </label>
+          <div class="side-actions">
+            <button class="secondary" data-action="load-latest-model-left">Load Latest</button>
+            <button class="secondary" data-action="import-model-left">Import JSON</button>
+          </div>
+          <input data-model-file-left type="file" accept="application/json" hidden />
+        </section>
+
+        <section class="action-panel">
+          <label class="field">
+            <span>模式</span>
+            <select data-mode>
+              <option value="human-vs-agent">Human vs Agent</option>
+              <option value="agent-vs-agent">Agent vs Agent</option>
+            </select>
+          </label>
+          <button class="primary" data-action="restart">Restart</button>
+          <button class="secondary" data-action="train-genetic">Train Left GA</button>
+        </section>
+
+        <section class="side-panel side-panel-right">
+          <div class="side-panel-head">
+            <strong>右侧控制</strong>
+            <span>Player B</span>
+          </div>
+          <label class="field">
+            <span>右侧策略</span>
+            <select data-right-agent>
+              <option value="rule">Rule-based</option>
+              <option value="genetic">Genetic model</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>规则难度</span>
+            <select data-difficulty>
+              <option value="easy">Easy</option>
+              <option value="medium" selected>Medium</option>
+              <option value="hard">Hard</option>
+            </select>
+          </label>
+          <div class="side-actions">
+            <button class="secondary" data-action="load-latest-model-right">Load Latest</button>
+            <button class="secondary" data-action="import-model-right">Import JSON</button>
+          </div>
+          <input data-model-file-right type="file" accept="application/json" hidden />
+        </section>
       </section>
 
       <section class="arena-wrap">
@@ -105,9 +137,12 @@ export function createApp(root: HTMLElement): void {
   const difficultySelect = root.querySelector<HTMLSelectElement>('[data-difficulty]');
   const restartButton = root.querySelector<HTMLButtonElement>('[data-action="restart"]');
   const trainButton = root.querySelector<HTMLButtonElement>('[data-action="train-genetic"]');
-  const loadLatestButton = root.querySelector<HTMLButtonElement>('[data-action="load-latest-model"]');
-  const importModelButton = root.querySelector<HTMLButtonElement>('[data-action="import-model"]');
-  const modelFileInput = root.querySelector<HTMLInputElement>('[data-model-file]');
+  const leftLoadLatestButton = root.querySelector<HTMLButtonElement>('[data-action="load-latest-model-left"]');
+  const rightLoadLatestButton = root.querySelector<HTMLButtonElement>('[data-action="load-latest-model-right"]');
+  const leftImportModelButton = root.querySelector<HTMLButtonElement>('[data-action="import-model-left"]');
+  const rightImportModelButton = root.querySelector<HTMLButtonElement>('[data-action="import-model-right"]');
+  const leftModelFileInput = root.querySelector<HTMLInputElement>('[data-model-file-left]');
+  const rightModelFileInput = root.querySelector<HTMLInputElement>('[data-model-file-right]');
   const trainingStatusEl = root.querySelector<HTMLElement>('[data-train-status]');
   const trainingOutputEl = root.querySelector<HTMLElement>('[data-train-output]');
 
@@ -122,31 +157,36 @@ export function createApp(root: HTMLElement): void {
     !difficultySelect ||
     !restartButton ||
     !trainButton ||
-    !loadLatestButton ||
-    !importModelButton ||
-    !modelFileInput ||
+    !leftLoadLatestButton ||
+    !rightLoadLatestButton ||
+    !leftImportModelButton ||
+    !rightImportModelButton ||
+    !leftModelFileInput ||
+    !rightModelFileInput ||
     !trainingStatusEl ||
     !trainingOutputEl
   ) {
     throw new Error('UI bootstrap failed');
   }
 
-  const env = new PongEnv();
+  const winningScore = getConfiguredWinningScore();
+  const hitSpeedGain = getConfiguredHitSpeedGain();
+  const env = new PongEnv({ winningScore, hitSpeedGain });
   const renderer = new PongRenderer(canvas);
   const keys = new Set<string>();
   let mode: ControlMode = 'human-vs-agent';
   let baselineDifficulty: BaselineDifficulty = 'medium';
   let defaultAgent = createBaselineAgent(baselineDifficulty);
-  let trainer = new GeneticTrainer({ opponentDifficulty: baselineDifficulty });
-  let bestGenome: RuleGenome | null = null;
-  let bestGeneticAgent: Agent | null = null;
+  let trainer = new GeneticTrainer({ opponentDifficulty: baselineDifficulty, winningScore, hitSpeedGain });
+  let leftGeneticAgent: Agent | null = null;
+  let rightGeneticAgent: Agent | null = null;
   let training = false;
 
   // 根据 UI 选择器，解析某一侧当前应该使用的人类或智能体控制。
   const resolveAgent = (side: 'left' | 'right'): Agent | null => {
     const selected = side === 'left' ? leftAgentSelect.value : rightAgentSelect.value;
     if (selected === 'human') return null;
-    if (selected === 'genetic') return bestGeneticAgent;
+    if (selected === 'genetic') return side === 'left' ? leftGeneticAgent : rightGeneticAgent;
     return defaultAgent;
   };
 
@@ -195,17 +235,56 @@ export function createApp(root: HTMLElement): void {
   };
 
   const rebuildTrainer = (): void => {
-    trainer = new GeneticTrainer({ opponentDifficulty: baselineDifficulty });
+    trainer = new GeneticTrainer({ opponentDifficulty: baselineDifficulty, winningScore, hitSpeedGain });
   };
 
-  // 把加载或训练得到的最佳基因挂到左侧策略上。
-  const applyLoadedGenome = (genome: RuleGenome, source: string): void => {
-    bestGenome = genome;
-    bestGeneticAgent = new ParameterizedRuleAgent(genome, 'Genetic best');
-    leftAgentSelect.value = 'genetic';
-    trainingStatusEl.textContent = `Loaded (${source})`;
-    trainingOutputEl.textContent = `已加载训练参数。\n\n${renderGenomeSummary(genome)}`;
+  const syncDifficultyControl = (): void => {
+    difficultySelect.disabled = rightAgentSelect.value !== 'rule';
+  };
+
+  // 把加载或训练得到的基因挂到指定一侧策略上。
+  const applyLoadedGenome = (side: 'left' | 'right', genome: RuleGenome, source: string): void => {
+    if (side === 'left') {
+      leftGeneticAgent = new ParameterizedRuleAgent(genome, 'Left genetic');
+      leftAgentSelect.value = 'genetic';
+    } else {
+      rightGeneticAgent = new ParameterizedRuleAgent(genome, 'Right genetic');
+      rightAgentSelect.value = 'genetic';
+      syncDifficultyControl();
+    }
+
+    trainingStatusEl.textContent = `Loaded (${source} -> ${side === 'left' ? 'left' : 'right'})`;
+    trainingOutputEl.textContent = `已加载 ${side === 'left' ? '左侧' : '右侧'} 训练参数。\n\n${renderGenomeSummary(genome)}`;
     restart();
+  };
+
+  const loadLatestModelTo = async (side: 'left' | 'right'): Promise<void> => {
+    const button = side === 'left' ? leftLoadLatestButton : rightLoadLatestButton;
+    button.disabled = true;
+    try {
+      const response = await fetch('/models/genetic-latest.json', { cache: 'no-store' });
+      if (!response.ok) {
+        throw new Error('Latest model not found. Run `npm run train:genetic` first.');
+      }
+
+      const model = parseSavedGeneticModel(await response.text());
+      applyLoadedGenome(side, model.genome, 'latest');
+    } catch (error) {
+      trainingStatusEl.textContent = 'Load failed';
+      trainingOutputEl.textContent = error instanceof Error ? error.message : '加载模型失败';
+    } finally {
+      button.disabled = false;
+    }
+  };
+
+  const importModelTo = async (side: 'left' | 'right', file: File): Promise<void> => {
+    try {
+      const model = parseSavedGeneticModel(await file.text());
+      applyLoadedGenome(side, model.genome, file.name);
+    } catch (error) {
+      trainingStatusEl.textContent = 'Import failed';
+      trainingOutputEl.textContent = error instanceof Error ? error.message : '导入模型失败';
+    }
   };
 
   modeSelect.addEventListener('change', () => {
@@ -218,6 +297,10 @@ export function createApp(root: HTMLElement): void {
     baselineDifficulty = difficultySelect.value as BaselineDifficulty;
     applyBaselineDifficulty(baselineDifficulty);
     rebuildTrainer();
+    restart();
+  });
+  rightAgentSelect.addEventListener('change', () => {
+    syncDifficultyControl();
     restart();
   });
 
@@ -243,8 +326,7 @@ export function createApp(root: HTMLElement): void {
         renderGenomeSummary(generationReport.best.genome);
     });
 
-    bestGenome = report.best.genome;
-    bestGeneticAgent = new ParameterizedRuleAgent(bestGenome, 'Genetic best');
+    leftGeneticAgent = new ParameterizedRuleAgent(report.best.genome, 'Left genetic');
     leftAgentSelect.value = 'genetic';
     trainingStatusEl.textContent = `Done (Gen ${report.generation})`;
     trainingOutputEl.textContent =
@@ -259,40 +341,31 @@ export function createApp(root: HTMLElement): void {
     trainButton.disabled = false;
     restart();
   });
-  loadLatestButton.addEventListener('click', async () => {
-    loadLatestButton.disabled = true;
-    try {
-      // 加载预先导出的最新模型文件。
-      const response = await fetch('/models/genetic-latest.json', { cache: 'no-store' });
-      if (!response.ok) {
-        throw new Error('Latest model not found. Run `npm run train:genetic` first.');
-      }
-
-      const model = parseSavedGeneticModel(await response.text());
-      applyLoadedGenome(model.genome, 'latest');
-    } catch (error) {
-      trainingStatusEl.textContent = 'Load failed';
-      trainingOutputEl.textContent = error instanceof Error ? error.message : '加载模型失败';
-    } finally {
-      loadLatestButton.disabled = false;
-    }
+  leftLoadLatestButton.addEventListener('click', () => {
+    void loadLatestModelTo('left');
   });
-  importModelButton.addEventListener('click', () => {
-    modelFileInput.click();
+  rightLoadLatestButton.addEventListener('click', () => {
+    void loadLatestModelTo('right');
   });
-  modelFileInput.addEventListener('change', async () => {
-    const file = modelFileInput.files?.[0];
+  leftImportModelButton.addEventListener('click', () => {
+    leftModelFileInput.click();
+  });
+  rightImportModelButton.addEventListener('click', () => {
+    rightModelFileInput.click();
+  });
+  leftModelFileInput.addEventListener('change', async () => {
+    const file = leftModelFileInput.files?.[0];
     if (!file) return;
 
-    try {
-      const model = parseSavedGeneticModel(await file.text());
-      applyLoadedGenome(model.genome, file.name);
-    } catch (error) {
-      trainingStatusEl.textContent = 'Import failed';
-      trainingOutputEl.textContent = error instanceof Error ? error.message : '导入模型失败';
-    } finally {
-      modelFileInput.value = '';
-    }
+    await importModelTo('left', file);
+    leftModelFileInput.value = '';
+  });
+  rightModelFileInput.addEventListener('change', async () => {
+    const file = rightModelFileInput.files?.[0];
+    if (!file) return;
+
+    await importModelTo('right', file);
+    rightModelFileInput.value = '';
   });
 
   // 记录当前按下的控制键。
@@ -324,6 +397,7 @@ export function createApp(root: HTMLElement): void {
     requestAnimationFrame(frame);
   };
 
+  syncDifficultyControl();
   restart();
   requestAnimationFrame(frame);
 }

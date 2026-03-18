@@ -28,8 +28,9 @@ const DEFAULT_CONFIG: PongEnvConfig = {
   height: 720,
   winningScore: 7,
   fixedDt: 1 / 60,
-  maxBallSpeed: 1250,
-  maxPaddleSpeed: 200,
+  maxBallSpeed: 5250,
+  maxPaddleSpeed: 500,
+  hitSpeedGain: 0.045,
   reward: DEFAULT_REWARD
 };
 
@@ -255,7 +256,10 @@ export class PongEnv {
     ) {
       const relativeIntersect = (ball.y - (paddle.y + paddle.height / 2)) / (paddle.height / 2);
       const bounceAngle = relativeIntersect * 1.05;
-      const baseSpeed = Math.min(Math.hypot(ball.vx, ball.vy) * 1.045, this.config.maxBallSpeed);
+      const baseSpeed = Math.min(
+        Math.hypot(ball.vx, ball.vy) * (1 + this.config.hitSpeedGain),
+        this.config.maxBallSpeed
+      );
       const direction = side === 'left' ? 1 : -1;
 
       // 击中球拍不同位置会产生不同反弹角度，并逐渐加快球速。

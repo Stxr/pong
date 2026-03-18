@@ -6,7 +6,7 @@ import {
   type RuleGenome
 } from '../../agents';
 import { PongEnv } from '../../core/pongEnv';
-import type { Agent } from '../../core/types';
+import type { Agent, PaddleSide } from '../../core/types';
 
 // 遗传训练器的可调参数。
 export interface GeneticTrainingConfig {
@@ -22,6 +22,10 @@ export interface GeneticTrainingConfig {
   evaluationMatches: number;
   // 训练总共执行多少代进化。
   generations: number;
+  // 训练评估时一局比赛打到多少分算赢。
+  winningScore: number;
+  // 训练评估时每次击球后的速度增幅比例。
+  hitSpeedGain: number;
   // 单场比赛的最大步数，用于防止对局无限拖长。
   maxStepsPerMatch: number;
   // 右侧基线对手难度。
@@ -58,6 +62,11 @@ export interface GenerationReport {
   averageFitness: number;
 }
 
+export interface GeneticTrainerOptions {
+  // 可选的初始基因组；如果提供，首代种群会围绕它展开而不是完全随机。
+  initialGenome?: RuleGenome;
+}
+
 // 遗传训练的默认参数，偏向较快迭代而不是极限搜索。
 const DEFAULT_CONFIG: GeneticTrainingConfig = {
   populationSize: 18, // 每一代的种群数量
@@ -66,6 +75,8 @@ const DEFAULT_CONFIG: GeneticTrainingConfig = {
   mutationScale: 0.18, // 变异幅度大小
   evaluationMatches: 5, // 每个个体用于评估适应度的对战场次
   generations: 6, // 总训练代数
+  winningScore: 7, // 训练评估时一局比赛打到多少分算赢
+  hitSpeedGain: 0.045, // 训练评估时每次击球后的速度增幅比例
   maxStepsPerMatch: 3600, // 单场对战允许的最大步数
   opponentDifficulty: 'medium'
 };
@@ -89,12 +100,14 @@ export class GeneticTrainer {
   private population: RuleGenome[];
   private readonly opponent: Agent;
 
-  constructor(config: Partial<GeneticTrainingConfig> = {}) {
+  constructor(
+    config: Partial<GeneticTrainingConfig> = {},
+    options: GeneticTrainerOptions = {}
+  ) {
     this.config = { ...DEFAULT_CONFIG, ...config };
     const baselineProfile = getBaselineProfile(this.config.opponentDifficulty);
     this.opponent = new RuleBasedAgent(baselineProfile.label, baselineProfile.agentOptions);
-    // 首代种群完全随机生成，作为进化起点。
-    this.population = Array.from({ length: this.config.populationSize }, () => createRandomGenome());
+    this.population = createInitialPopulation(this.config, options.initialGenome);
   }
 
   async train(onGeneration?: (report: GenerationReport) => void): Promise<GenerationReport> {
@@ -138,7 +151,7 @@ function evaluateGenome(
   opponent: Agent,
   config: GeneticTrainingConfig
 ): GeneticCandidate {
-  // 适应度明确以赢球、分差和结束效率为核心。
+  // 适应度明确以“先赢球，再追求更少回合” 为核心。
   let totalFitness = 0;
   let wins = 0;
   let draws = 0;
@@ -148,7 +161,10 @@ function evaluateGenome(
   let stepTotal = 0;
 
   for (let match = 0; match < config.evaluationMatches; match += 1) {
-    const env = new PongEnv();
+    const env = new PongEnv({
+      winningScore: config.winningScore,
+      hitSpeedGain: config.hitSpeedGain
+    });
     const baselineProfile = getBaselineProfile(config.opponentDifficulty);
     env.setPaddleSpeed('right', env.config.maxPaddleSpeed * baselineProfile.speedScale);
     const leftAgent = new ParameterizedRuleAgent(genome);
@@ -164,18 +180,13 @@ function evaluateGenome(
 
     const snapshot = env.getSnapshot();
     const scoreDelta = snapshot.leftScore - snapshot.rightScore;
-    const stepPenalty = (steps / config.maxStepsPerMatch) * 8;
-    const hitPenalty = snapshot.totalHits * 1.8;
-    const overTargetHitPenalty = Math.max(0, snapshot.totalHits - 100) * 3.2;
-    // 平局不应按失败重罚，否则大量超时对局会把搜索方向带偏。
-    const winBonus =
-      snapshot.winner === 'left'
-        ? 120
-        : snapshot.winner === 'right'
-          ? -120
-          : -20;
-    const scoreBonus = scoreDelta * 24;
-    const pointsBonus = snapshot.leftScore * 6 - snapshot.rightScore * 10;
+    const outcomeScore = getOutcomeScore(snapshot.winner);
+    const scoreBonus = scoreDelta * 160;
+    const pointsBonus = snapshot.leftScore * 40 - snapshot.rightScore * 55;
+    const stepPenalty = (steps / config.maxStepsPerMatch) * 10;
+    const hitPenalty = getHitPenalty(snapshot.winner, snapshot.totalHits);
+    const quadraticHitPenalty = getQuadraticHitPenalty(snapshot.winner, snapshot.totalHits);
+    const fastWinBonus = getFastWinBonus(snapshot.winner, snapshot.totalHits);
 
     if (snapshot.winner === 'left') wins += 1;
     else if (snapshot.winner === 'right') losses += 1;
@@ -183,8 +194,8 @@ function evaluateGenome(
     rallyTotal += snapshot.rallyHits;
     hitTotal += snapshot.totalHits;
     stepTotal += steps;
-    // 明确优先奖励赢球，同时强惩罚整场击球次数过多的“慢赢”或久拖不决。
-    totalFitness += winBonus + scoreBonus + pointsBonus - stepPenalty - hitPenalty - overTargetHitPenalty;
+    // 先把“赢球”放在绝对优先级，再在赢球样本中偏好更少的累计击球次数。
+    totalFitness += outcomeScore + scoreBonus + pointsBonus + fastWinBonus - stepPenalty - hitPenalty - quadraticHitPenalty;
   }
 
   return {
@@ -197,6 +208,44 @@ function evaluateGenome(
     averageHits: hitTotal / config.evaluationMatches,
     averageSteps: stepTotal / config.evaluationMatches
   };
+}
+
+function createInitialPopulation(
+  config: GeneticTrainingConfig,
+  initialGenome?: RuleGenome
+): RuleGenome[] {
+  // 未提供种子时，首代种群完全随机生成。
+  if (!initialGenome) {
+    return Array.from({ length: config.populationSize }, () => createRandomGenome());
+  }
+
+  // 提供种子时，保留一个原始个体，其余个体围绕它做轻度扰动，形成“继续训练”的起点。
+  const seededPopulation: RuleGenome[] = [{ ...initialGenome }];
+  while (seededPopulation.length < config.populationSize) {
+    seededPopulation.push(mutateGenome(initialGenome, 1, config.mutationScale * 0.6));
+  }
+  return seededPopulation;
+}
+
+function getOutcomeScore(winner: PaddleSide | null): number {
+  if (winner === 'left') return 2000;
+  if (winner === 'right') return -2000;
+  return -400;
+}
+
+function getHitPenalty(winner: PaddleSide | null, totalHits: number): number {
+  // 赢球后再重点比较“谁用更少击球拿下比赛”。
+  return winner === 'left' ? totalHits * 6 : totalHits * 0.8;
+}
+
+function getQuadraticHitPenalty(winner: PaddleSide | null, totalHits: number): number {
+  // 只对赢球样本增加额外惩罚，进一步压缩“慢赢”。
+  return winner === 'left' ? (totalHits * totalHits) / 40 : 0;
+}
+
+function getFastWinBonus(winner: PaddleSide | null, totalHits: number): number {
+  // 额外奖励较快的胜利，但不再依赖外部手动阈值配置。
+  return winner === 'left' ? Math.max(0, 120 - totalHits) * 10 : 0;
 }
 
 function evolvePopulation(evaluated: GeneticCandidate[], config: GeneticTrainingConfig): RuleGenome[] {
