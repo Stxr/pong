@@ -21,6 +21,7 @@ const DEFAULT_REWARD: RewardConfig = {
 
 const INITIAL_BALL_SPEED = 520;
 const INITIAL_VERTICAL_SPEED_RANGE = 360;
+const DEFAULT_PADDLE_SPEED = 560;
 
 // 环境默认配置。
 const DEFAULT_CONFIG: PongEnvConfig = {
@@ -73,8 +74,8 @@ export class PongEnv {
       finished: false,
       winner: null,
       rallyHits: 0,
-      left: { x: 46, y: 0, width: 18, height: 124, speed: 620 },
-      right: { x: this.config.width - 64, y: 0, width: 18, height: 124, speed: 620 },
+      left: { x: 46, y: 0, width: 18, height: 124, speed: DEFAULT_PADDLE_SPEED },
+      right: { x: this.config.width - 64, y: 0, width: 18, height: 124, speed: DEFAULT_PADDLE_SPEED },
       ball: { x: 0, y: 0, radius: 12, vx: INITIAL_BALL_SPEED, vy: 220 },
       trail: []
     };
