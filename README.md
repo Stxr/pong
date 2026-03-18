@@ -1,0 +1,81 @@
+# Pong Lab
+
+一个适合学习强化学习、遗传算法和策略优化的 TypeScript Pong 工程骨架。
+
+## 为什么这次改造值得做
+
+原项目把 UI、物理、输入和对手 AI 都写在一个 `index.html` 里，不利于继续做训练实验。现在已经拆成下面几层：
+
+- `src/core/pongEnv.ts`: 训练环境核心，暴露 `reset()`、`step()`、`getObservation()`、`getSnapshot()`
+- `src/core/renderer.ts`: 纯渲染层，只消费快照
+- `src/agents/`: 放不同算法的策略包装器
+- `src/app.ts`: 浏览器演示入口，用于手玩和观察 agent 行为
+
+## 为什么可以继续用 TypeScript
+
+可以，而且很适合。
+
+- 如果你的目标是理解算法和工程结构，TS 足够完成大部分实验
+- 简单版 DQN、进化策略、遗传算法都可以先在 TS 里跑
+- 等你想接成熟 RL 生态时，再把环境桥接到 Python 也不迟
+
+建议顺序：
+
+1. 先用 TS 写 `Rule-based` 和 `Random` baseline
+2. 再写遗传算法，优化一组简单参数
+3. 再实现一个离散动作版 DQN 或 PPO 接口
+4. 最后如果你想用 Stable-Baselines3，再做 Python bridge
+
+## 环境接口
+
+左侧 agent 的标准训练流程：
+
+```ts
+const env = new PongEnv();
+let observation = env.reset();
+
+while (true) {
+  const action = policy(observation);
+  const enemyAction = enemyPolicy(env.getObservation('right'));
+  const result = env.step(action, enemyAction);
+  observation = result.observation;
+
+  if (result.done) break;
+}
+```
+
+默认奖励设计：
+
+- 左侧得分：`+5`
+- 左侧丢分：`-5`
+- 左侧成功击球：`+1`
+- 每步轻微惩罚：`-0.001`
+
+## 下一步推荐
+
+### 强化学习
+
+- 增加 episode runner
+- 增加 replay buffer
+- 增加离散动作网络
+- 跑 DQN baseline
+
+### 遗传算法
+
+- 定义一个参数化策略，例如 `targetBias`、`reactionWindow`、`deadZone`
+- 每轮生成一批个体
+- 用多局对战积分做 fitness
+- 选择、交叉、变异后进入下一代
+
+### 工程化
+
+- 增加 `src/trainers/` 目录
+- 增加训练日志和模型参数导出
+- 增加 headless 模式，脱离 canvas 提高训练速度
+
+## 运行
+
+```bash
+npm install
+npm run dev
+```
