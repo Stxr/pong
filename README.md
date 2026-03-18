@@ -99,3 +99,10 @@ npm run dev
 ```bash
 npm run train:genetic
 ```
+
+也可以通过 `.env` 配置遗传训练参数：
+
+```bash
+cp .env.example .env
+npm run train:genetic
+```

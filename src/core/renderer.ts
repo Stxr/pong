@@ -1,5 +1,6 @@
 import type { PongSnapshot, PaddleState } from './types';
 
+// 纯渲染器：只接收环境快照，不参与任何游戏逻辑或训练逻辑。
 export class PongRenderer {
   private readonly ctx: CanvasRenderingContext2D;
 
@@ -9,6 +10,7 @@ export class PongRenderer {
     this.ctx = context;
   }
 
+  // 根据当前快照完整绘制一帧画面。
   render(snapshot: PongSnapshot): void {
     this.canvas.width = snapshot.width;
     this.canvas.height = snapshot.height;
@@ -24,6 +26,7 @@ export class PongRenderer {
     }
   }
 
+  // 绘制球场背景、边框和中线装饰。
   private drawCourt(snapshot: PongSnapshot): void {
     const { ctx } = this;
     ctx.clearRect(0, 0, snapshot.width, snapshot.height);
@@ -53,6 +56,7 @@ export class PongRenderer {
     ctx.stroke();
   }
 
+  // 绘制带发光渐变的球拍。
   private drawPaddle(paddle: PaddleState, colors: [string, string]): void {
     const { ctx } = this;
     const gradient = ctx.createLinearGradient(paddle.x, paddle.y, paddle.x + paddle.width, paddle.y + paddle.height);
@@ -67,6 +71,7 @@ export class PongRenderer {
     ctx.restore();
   }
 
+  // 绘制球体和拖尾残影。
   private drawBall(snapshot: PongSnapshot): void {
     const { ctx } = this;
 
@@ -106,6 +111,7 @@ export class PongRenderer {
     ctx.restore();
   }
 
+  // 绘制半透明的大比分数字。
   private drawScoreGhost(snapshot: PongSnapshot): void {
     const { ctx } = this;
     ctx.save();
@@ -118,6 +124,7 @@ export class PongRenderer {
     ctx.restore();
   }
 
+  // 比赛结束时绘制居中的提示文案。
   private drawCenterText(title: string, subtitle: string): void {
     const { ctx } = this;
     ctx.save();
@@ -131,6 +138,7 @@ export class PongRenderer {
     ctx.restore();
   }
 
+  // 手写圆角矩形，方便兼容不同 Canvas 环境。
   private roundRect(x: number, y: number, width: number, height: number, radius: number): void {
     const { ctx } = this;
     ctx.beginPath();

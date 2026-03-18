@@ -33,7 +33,7 @@
 
 ## 基因定义
 
-当前每个个体由下面 5 个参数组成：
+当前每个个体由下面 9 个参数组成：
 
 - `deadZone`
   - 死区阈值。目标偏差很小的时候不移动，减少抖动。
@@ -45,8 +45,35 @@
   - 当球远离自己时，回到预设站位的倾向。
 - `homeTarget`
   - 回中目标位置，范围是归一化后的球场高度比例。
+- `attackBias`
+  - 当球已经接近己方球拍时，主动制造进攻击球角度的倾向强度。
+- `attackWindow`
+  - 在球离自己多近时，开始切换到“打角度”模式。
+- `attackOffsetScale`
+  - 希望把球打向上下角时，相对球中心偏移多少去触球。
+- `attackOffsetBias`
+  - 额外的固定偏移，用来让个体偏向上路或下路。
+
+前 5 个参数更偏向防守和站位，后 4 个参数更偏向进攻和制造角度。
 
 这些参数定义在 `ParameterizedRuleAgent` 里，训练本质上就是在搜索一组更优的参数。
+
+## Baseline 难度
+
+右侧 baseline 现在支持三档：
+
+- `easy`
+  - 更慢的球拍速度
+  - 更大的死区
+  - 更弱的速度预判
+- `medium`
+  - 默认难度
+- `hard`
+  - 更快的球拍速度
+  - 更小的死区
+  - 更强的速度预判
+
+不是只靠速度区分难度。只调速度当然也能拉开差距，但差异会比较单薄；现在同时调了速度、追踪权重、死区和回中习惯，所以对手行为会更自然。
 
 ## 算法流程
 
@@ -73,6 +100,13 @@
 
 当前个体适应度已经改成明确的“赢球导向”，不再因为拖长回合而拿高分。
 
+需要注意两件事：
+
+- `PongEnv.step()` / `applyStep()` 返回的是单步 `reward`
+  - 这个 reward 是按左侧策略视角定义的即时反馈
+- `GeneticTrainer.evaluateGenome()` 最终比较的是整场比赛聚合后的 `fitness`
+  - 它不是简单把每一步 reward 直接相加，而是额外加入胜负、分差和步数效率这类终局指标
+
 主要由这几部分组成：
 
 - 获胜奖励
@@ -91,6 +125,13 @@
 3. 再追求更少的比赛步数
 
 这会让策略更接近“高效拿下比赛”，而不是“尽量把球打久”。
+
+可以把两者理解成：
+
+- `reward`
+  - 环境每走一步时给出的局部反馈，适合 RL 之类按 step 学习的算法
+- `fitness`
+  - 遗传算法评估一个个体整场表现时用的总评分，适合比较“这一套参数整体强不强”
 
 ## 前端训练
 
@@ -136,7 +177,29 @@ npm run train:genetic
 
 ## 后台训练参数
 
-可以通过环境变量覆盖默认训练参数：
+可以通过环境变量覆盖默认训练参数。现在脚本已经接入 `dotenv`，推荐做法是：
+
+1. 复制 `.env.example` 为 `.env`
+2. 在 `.env` 里修改训练参数
+3. 直接运行 `npm run train:genetic`
+
+例如：
+
+```bash
+cp .env.example .env
+```
+
+然后编辑 `.env`：
+
+```bash
+GENETIC_POPULATION=32
+GENETIC_ELITE=8
+GENETIC_MATCHES=30
+GENETIC_GENERATIONS=40
+GENETIC_OPPONENT=hard
+```
+
+如果你只是临时跑一次，也仍然可以直接在命令前面写环境变量：
 
 ```bash
 GENETIC_POPULATION=32 \
@@ -155,6 +218,13 @@ npm run train:genetic
 - `GENETIC_MATCHES`
 - `GENETIC_GENERATIONS`
 - `GENETIC_MAX_STEPS`
+- `GENETIC_OPPONENT`
+
+其中 `GENETIC_OPPONENT` 支持：
+
+- `easy`
+- `medium`
+- `hard`
 
 ## 模型文件格式
 
@@ -186,7 +256,8 @@ npm run train:genetic
     "bestFitness": 25.1,
     "averageFitness": 14.8,
     "wins": 9,
-    "averageRally": 22.4
+    "averageRally": 22.4,
+    "averageSteps": 812.6
   }
 }
 ```

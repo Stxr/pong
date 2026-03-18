@@ -1,6 +1,7 @@
 import type { RuleGenome } from '../../agents';
 import type { GenerationReport, GeneticTrainingConfig } from './trainer';
 
+// 遗传训练结果序列化到磁盘时使用的 JSON 结构。
 export interface SavedGeneticModel {
   algorithm: 'genetic-rule-agent';
   version: 1;
@@ -17,6 +18,7 @@ export interface SavedGeneticModel {
   };
 }
 
+// 把训练产出的最佳个体和统计信息打包成可保存的模型对象。
 export function buildSavedGeneticModel(
   genome: RuleGenome,
   config: GeneticTrainingConfig,
@@ -39,6 +41,7 @@ export function buildSavedGeneticModel(
   };
 }
 
+// 从 JSON 字符串中恢复模型，并做最基础的格式校验。
 export function parseSavedGeneticModel(input: string): SavedGeneticModel {
   const parsed = JSON.parse(input) as Partial<SavedGeneticModel>;
 

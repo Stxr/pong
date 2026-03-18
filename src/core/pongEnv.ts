@@ -29,7 +29,7 @@ const DEFAULT_CONFIG: PongEnvConfig = {
   winningScore: 7,
   fixedDt: 1 / 60,
   maxBallSpeed: 1250,
-  maxPaddleSpeed: 560,
+  maxPaddleSpeed: 200,
   reward: DEFAULT_REWARD
 };
 
