@@ -171,6 +171,11 @@ select {
   margin-bottom: 16px;
 }
 
+.panel-strip > button,
+.panel-strip > .field {
+  flex-shrink: 0;
+}
+
 .field {
   padding: 12px 14px;
   min-width: 180px;
@@ -264,6 +269,10 @@ button:disabled {
   border-radius: 16px;
   background: rgba(6, 12, 24, 0.72);
   border: 1px solid rgba(255,255,255,0.08);
+}
+
+.training-card strong {
+  font-size: 15px;
 }
 
 .training-head {

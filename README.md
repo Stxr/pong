@@ -73,6 +73,8 @@ while (true) {
 - 参数化策略基因：`deadZone`、`trackingWeight`、`velocityWeight`、`homeBias`、`homeTarget`
 - 训练器：`GeneticTrainer`
 - 页面入口：点击 `Train GA`，训练完成后可直接让左侧使用最佳基因策略
+- 后台训练：运行 `npm run train:genetic`，会把最佳模型保存到 `artifacts/genetic/latest.json`
+- 页面加载：可点击 `Load Latest Model` 加载 `public/models/genetic-latest.json`，也可手动导入 JSON 模型文件
 
 ### 工程化
 
@@ -85,4 +87,10 @@ while (true) {
 ```bash
 npm install
 npm run dev
+```
+
+后台训练：
+
+```bash
+npm run train:genetic
 ```

@@ -2,39 +2,58 @@ import { ParameterizedRuleAgent, RuleBasedAgent, type RuleGenome } from '../../a
 import { PongEnv } from '../../core/pongEnv';
 import type { Agent } from '../../core/types';
 
+// 遗传训练器的可调参数。
 export interface GeneticTrainingConfig {
+  // 每一代参与进化的个体总数。
   populationSize: number;
+  // 按适应度直接保留到下一代的精英数量。
   eliteCount: number;
+  // 单个基因在变异阶段发生改变的概率。
   mutationRate: number;
+  // 变异时的扰动幅度，相对于当前基因可取范围的比例。
   mutationScale: number;
+  // 每个个体用于评估适应度的对战次数。
   evaluationMatches: number;
+  // 训练总共执行多少代进化。
   generations: number;
+  // 单场比赛的最大步数，用于防止对局无限拖长。
   maxStepsPerMatch: number;
 }
 
+// 单个候选体在一代评估后的统计结果。
 export interface GeneticCandidate {
+  // 候选体对应的规则参数基因组。
   genome: RuleGenome;
+  // 综合得分后的适应度，值越大代表表现越好。
   fitness: number;
+  // 在评估对战中取得胜利的场次。
   wins: number;
+  // 平均每场对战的回合持续长度。
   averageRally: number;
 }
 
+// 每一代训练结束后对外暴露的汇总信息。
 export interface GenerationReport {
+  // 当前是第几代。
   generation: number;
+  // 本代表现最好的候选体。
   best: GeneticCandidate;
+  // 本代所有候选体的平均适应度。
   averageFitness: number;
 }
 
+// 遗传训练的默认参数，偏向较快迭代而不是极限搜索。
 const DEFAULT_CONFIG: GeneticTrainingConfig = {
-  populationSize: 18,
-  eliteCount: 4,
-  mutationRate: 0.35,
-  mutationScale: 0.18,
-  evaluationMatches: 5,
-  generations: 6,
-  maxStepsPerMatch: 3600
+  populationSize: 18, // 每一代的种群数量
+  eliteCount: 4, // 直接保留到下一代的精英个体数量
+  mutationRate: 0.35, // 基因发生变异的概率
+  mutationScale: 0.18, // 变异幅度大小
+  evaluationMatches: 5, // 每个个体用于评估适应度的对战场次
+  generations: 6, // 总训练代数
+  maxStepsPerMatch: 3600 // 单场对战允许的最大步数
 };
 
+// 每个基因允许取值的上下界，防止训练结果落到不合理区间。
 const GENOME_LIMITS: Record<keyof RuleGenome, [number, number]> = {
   deadZone: [0.002, 0.08],
   trackingWeight: [0.4, 2.4],
@@ -43,13 +62,16 @@ const GENOME_LIMITS: Record<keyof RuleGenome, [number, number]> = {
   homeTarget: [0.15, 0.85]
 };
 
+// 使用遗传算法搜索一组更优的规则参数。
 export class GeneticTrainer {
   readonly config: GeneticTrainingConfig;
   private population: RuleGenome[];
+  // 固定使用一个基线对手来衡量每个个体的强弱。
   private readonly opponent: Agent = new RuleBasedAgent('Baseline');
 
   constructor(config: Partial<GeneticTrainingConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
+    // 首代种群完全随机生成，作为进化起点。
     this.population = Array.from({ length: this.config.populationSize }, () => createRandomGenome());
   }
 
@@ -57,6 +79,7 @@ export class GeneticTrainer {
     let latestReport: GenerationReport | null = null;
 
     for (let generation = 1; generation <= this.config.generations; generation += 1) {
+      // 先评估整代种群，再按适应度从高到低排序。
       const evaluated = this.population.map((genome) => evaluateGenome(genome, this.opponent, this.config));
       evaluated.sort((left, right) => right.fitness - left.fitness);
 
@@ -67,8 +90,10 @@ export class GeneticTrainer {
       };
 
       onGeneration?.(latestReport);
+      // 基于当前评估结果生成下一代种群。
       this.population = evolvePopulation(evaluated, this.config);
-      await waitForFrame();
+      // 给浏览器事件循环一个喘息机会，避免长时间阻塞渲染。
+      await yieldControl();
     }
 
     if (!latestReport) {
@@ -79,6 +104,7 @@ export class GeneticTrainer {
   }
 
   getBestGenome(): RuleGenome | null {
+    // 当前种群可能尚未排序，因此这里临时重新评估一次。
     const evaluated = this.population.map((genome) => evaluateGenome(genome, this.opponent, this.config));
     evaluated.sort((left, right) => right.fitness - left.fitness);
     return evaluated[0]?.genome ?? null;
@@ -90,6 +116,7 @@ function evaluateGenome(
   opponent: Agent,
   config: GeneticTrainingConfig
 ): GeneticCandidate {
+  // 适应度由逐步奖励、分差、回合持续性和胜利奖励共同组成。
   let totalFitness = 0;
   let wins = 0;
   let rallyTotal = 0;
@@ -115,6 +142,7 @@ function evaluateGenome(
 
     if (snapshot.winner === 'left') wins += 1;
     rallyTotal += snapshot.rallyHits;
+    // 在环境即时奖励之外，再加入终局层面的综合奖励。
     totalFitness += scoreDelta * 2 + rallyScore + winBonus;
   }
 
@@ -127,9 +155,11 @@ function evaluateGenome(
 }
 
 function evolvePopulation(evaluated: GeneticCandidate[], config: GeneticTrainingConfig): RuleGenome[] {
+  // 精英保留：把当前最强的若干个体原样带入下一代。
   const nextPopulation = evaluated.slice(0, config.eliteCount).map((candidate) => candidate.genome);
 
   while (nextPopulation.length < config.populationSize) {
+    // 其余个体由“选择 -> 交叉 -> 变异”流程生成。
     const parentA = tournamentSelect(evaluated);
     const parentB = tournamentSelect(evaluated);
     const child = mutateGenome(crossoverGenome(parentA.genome, parentB.genome), config.mutationRate, config.mutationScale);
@@ -140,6 +170,7 @@ function evolvePopulation(evaluated: GeneticCandidate[], config: GeneticTraining
 }
 
 function tournamentSelect(evaluated: GeneticCandidate[]): GeneticCandidate {
+  // 锦标赛选择：随机挑 3 个候选体，返回其中最优者。
   const pool = [
     evaluated[randomIndex(evaluated.length)],
     evaluated[randomIndex(evaluated.length)],
@@ -150,6 +181,7 @@ function tournamentSelect(evaluated: GeneticCandidate[]): GeneticCandidate {
 }
 
 export function createRandomGenome(): RuleGenome {
+  // 按每个基因的合法范围随机初始化。
   return {
     deadZone: randomInRange(...GENOME_LIMITS.deadZone),
     trackingWeight: randomInRange(...GENOME_LIMITS.trackingWeight),
@@ -160,6 +192,7 @@ export function createRandomGenome(): RuleGenome {
 }
 
 export function crossoverGenome(left: RuleGenome, right: RuleGenome): RuleGenome {
+  // 均匀交叉：每个基因独立地从左右父本中二选一继承。
   return {
     deadZone: Math.random() > 0.5 ? left.deadZone : right.deadZone,
     trackingWeight: Math.random() > 0.5 ? left.trackingWeight : right.trackingWeight,
@@ -176,26 +209,36 @@ export function mutateGenome(genome: RuleGenome, mutationRate: number, mutationS
     if (Math.random() > mutationRate) return;
     const [min, max] = GENOME_LIMITS[key];
     const span = max - min;
+    // 在当前值附近做随机扰动，并裁剪回合法范围内。
     nextGenome[key] = clamp(nextGenome[key] + randomInRange(-1, 1) * span * mutationScale, min, max);
   });
 
   return nextGenome;
 }
 
-function waitForFrame(): Promise<void> {
+function yieldControl(): Promise<void> {
+  // 浏览器环境让出下一帧，Node 环境则让出下一轮事件循环。
   return new Promise((resolve) => {
-    requestAnimationFrame(() => resolve());
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      globalThis.requestAnimationFrame(() => resolve());
+      return;
+    }
+
+    setTimeout(resolve, 0);
   });
 }
 
 function randomInRange(min: number, max: number): number {
+  // 生成 [min, max) 区间内的随机数。
   return min + Math.random() * (max - min);
 }
 
 function randomIndex(length: number): number {
+  // 返回数组合法下标范围内的随机整数。
   return Math.floor(Math.random() * length);
 }
 
 function clamp(value: number, min: number, max: number): number {
+  // 把数值限制在指定区间内。
   return Math.max(min, Math.min(max, value));
 }

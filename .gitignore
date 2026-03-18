@@ -9,3 +9,5 @@ pnpm-debug.log*
 .vite/
 .idea/
 .vscode/
+artifacts/
+public/models/genetic-latest.json

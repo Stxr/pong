@@ -2,7 +2,7 @@ import { ParameterizedRuleAgent, RuleBasedAgent, type RuleGenome } from './agent
 import { PongEnv } from './core/pongEnv';
 import { PongRenderer } from './core/renderer';
 import type { Agent, PongAction } from './core/types';
-import { GeneticTrainer } from './trainers/genetic';
+import { GeneticTrainer, parseSavedGeneticModel } from './trainers/genetic';
 
 type ControlMode = 'human-vs-agent' | 'agent-vs-agent';
 
@@ -47,6 +47,9 @@ export function createApp(root: HTMLElement): void {
         </label>
         <button class="primary" data-action="restart">Restart</button>
         <button class="secondary" data-action="train-genetic">Train GA</button>
+        <button class="secondary" data-action="load-latest-model">Load Latest Model</button>
+        <button class="secondary" data-action="import-model">Import Model JSON</button>
+        <input data-model-file type="file" accept="application/json" hidden />
       </section>
 
       <section class="arena-wrap">
@@ -86,6 +89,9 @@ export function createApp(root: HTMLElement): void {
   const rightAgentSelect = root.querySelector<HTMLSelectElement>('[data-right-agent]');
   const restartButton = root.querySelector<HTMLButtonElement>('[data-action="restart"]');
   const trainButton = root.querySelector<HTMLButtonElement>('[data-action="train-genetic"]');
+  const loadLatestButton = root.querySelector<HTMLButtonElement>('[data-action="load-latest-model"]');
+  const importModelButton = root.querySelector<HTMLButtonElement>('[data-action="import-model"]');
+  const modelFileInput = root.querySelector<HTMLInputElement>('[data-model-file]');
   const trainingStatusEl = root.querySelector<HTMLElement>('[data-train-status]');
   const trainingOutputEl = root.querySelector<HTMLElement>('[data-train-output]');
 
@@ -99,6 +105,9 @@ export function createApp(root: HTMLElement): void {
     !rightAgentSelect ||
     !restartButton ||
     !trainButton ||
+    !loadLatestButton ||
+    !importModelButton ||
+    !modelFileInput ||
     !trainingStatusEl ||
     !trainingOutputEl
   ) {
@@ -151,6 +160,15 @@ export function createApp(root: HTMLElement): void {
     ].join('\n');
   };
 
+  const applyLoadedGenome = (genome: RuleGenome, source: string): void => {
+    bestGenome = genome;
+    bestGeneticAgent = new ParameterizedRuleAgent(genome, 'Genetic best');
+    leftAgentSelect.value = 'genetic';
+    trainingStatusEl.textContent = `Loaded (${source})`;
+    trainingOutputEl.textContent = `已加载训练参数。\n\n${renderGenomeSummary(genome)}`;
+    restart();
+  };
+
   modeSelect.addEventListener('change', () => {
     mode = modeSelect.value as ControlMode;
     leftAgentSelect.value = mode === 'agent-vs-agent' ? 'rule' : 'human';
@@ -191,6 +209,40 @@ export function createApp(root: HTMLElement): void {
     training = false;
     trainButton.disabled = false;
     restart();
+  });
+  loadLatestButton.addEventListener('click', async () => {
+    loadLatestButton.disabled = true;
+    try {
+      const response = await fetch('/models/genetic-latest.json', { cache: 'no-store' });
+      if (!response.ok) {
+        throw new Error('Latest model not found. Run `npm run train:genetic` first.');
+      }
+
+      const model = parseSavedGeneticModel(await response.text());
+      applyLoadedGenome(model.genome, 'latest');
+    } catch (error) {
+      trainingStatusEl.textContent = 'Load failed';
+      trainingOutputEl.textContent = error instanceof Error ? error.message : '加载模型失败';
+    } finally {
+      loadLatestButton.disabled = false;
+    }
+  });
+  importModelButton.addEventListener('click', () => {
+    modelFileInput.click();
+  });
+  modelFileInput.addEventListener('change', async () => {
+    const file = modelFileInput.files?.[0];
+    if (!file) return;
+
+    try {
+      const model = parseSavedGeneticModel(await file.text());
+      applyLoadedGenome(model.genome, file.name);
+    } catch (error) {
+      trainingStatusEl.textContent = 'Import failed';
+      trainingOutputEl.textContent = error instanceof Error ? error.message : '导入模型失败';
+    } finally {
+      modelFileInput.value = '';
+    }
   });
 
   window.addEventListener('keydown', (event) => {
