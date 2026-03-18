@@ -1,4 +1,10 @@
-import { ParameterizedRuleAgent, RuleBasedAgent, type RuleGenome } from '../../agents';
+import {
+  ParameterizedRuleAgent,
+  RuleBasedAgent,
+  getBaselineProfile,
+  type BaselineDifficulty,
+  type RuleGenome
+} from '../../agents';
 import { PongEnv } from '../../core/pongEnv';
 import type { Agent } from '../../core/types';
 
@@ -18,6 +24,8 @@ export interface GeneticTrainingConfig {
   generations: number;
   // 单场比赛的最大步数，用于防止对局无限拖长。
   maxStepsPerMatch: number;
+  // 右侧基线对手难度。
+  opponentDifficulty: BaselineDifficulty;
 }
 
 // 单个候选体在一代评估后的统计结果。
@@ -52,7 +60,8 @@ const DEFAULT_CONFIG: GeneticTrainingConfig = {
   mutationScale: 0.18, // 变异幅度大小
   evaluationMatches: 5, // 每个个体用于评估适应度的对战场次
   generations: 6, // 总训练代数
-  maxStepsPerMatch: 3600 // 单场对战允许的最大步数
+  maxStepsPerMatch: 3600, // 单场对战允许的最大步数
+  opponentDifficulty: 'medium'
 };
 
 // 每个基因允许取值的上下界，防止训练结果落到不合理区间。
@@ -61,18 +70,23 @@ const GENOME_LIMITS: Record<keyof RuleGenome, [number, number]> = {
   trackingWeight: [0.4, 2.4],
   velocityWeight: [-0.8, 0.8],
   homeBias: [0, 1.2],
-  homeTarget: [0.15, 0.85]
+  homeTarget: [0.15, 0.85],
+  attackBias: [0.2, 2.2],
+  attackWindow: [0.08, 0.42],
+  attackOffsetScale: [0.02, 0.22],
+  attackOffsetBias: [-0.12, 0.12]
 };
 
 // 使用遗传算法搜索一组更优的规则参数。
 export class GeneticTrainer {
   readonly config: GeneticTrainingConfig;
   private population: RuleGenome[];
-  // 固定使用一个基线对手来衡量每个个体的强弱。
-  private readonly opponent: Agent = new RuleBasedAgent('Baseline');
+  private readonly opponent: Agent;
 
   constructor(config: Partial<GeneticTrainingConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
+    const baselineProfile = getBaselineProfile(this.config.opponentDifficulty);
+    this.opponent = new RuleBasedAgent(baselineProfile.label, baselineProfile.agentOptions);
     // 首代种群完全随机生成，作为进化起点。
     this.population = Array.from({ length: this.config.populationSize }, () => createRandomGenome());
   }
@@ -126,6 +140,8 @@ function evaluateGenome(
 
   for (let match = 0; match < config.evaluationMatches; match += 1) {
     const env = new PongEnv();
+    const baselineProfile = getBaselineProfile(config.opponentDifficulty);
+    env.setPaddleSpeed('right', env.config.maxPaddleSpeed * baselineProfile.speedScale);
     const leftAgent = new ParameterizedRuleAgent(genome);
     opponent.reset?.();
     let steps = 0;
@@ -193,7 +209,11 @@ export function createRandomGenome(): RuleGenome {
     trackingWeight: randomInRange(...GENOME_LIMITS.trackingWeight),
     velocityWeight: randomInRange(...GENOME_LIMITS.velocityWeight),
     homeBias: randomInRange(...GENOME_LIMITS.homeBias),
-    homeTarget: randomInRange(...GENOME_LIMITS.homeTarget)
+    homeTarget: randomInRange(...GENOME_LIMITS.homeTarget),
+    attackBias: randomInRange(...GENOME_LIMITS.attackBias),
+    attackWindow: randomInRange(...GENOME_LIMITS.attackWindow),
+    attackOffsetScale: randomInRange(...GENOME_LIMITS.attackOffsetScale),
+    attackOffsetBias: randomInRange(...GENOME_LIMITS.attackOffsetBias)
   };
 }
 
@@ -204,7 +224,11 @@ export function crossoverGenome(left: RuleGenome, right: RuleGenome): RuleGenome
     trackingWeight: Math.random() > 0.5 ? left.trackingWeight : right.trackingWeight,
     velocityWeight: Math.random() > 0.5 ? left.velocityWeight : right.velocityWeight,
     homeBias: Math.random() > 0.5 ? left.homeBias : right.homeBias,
-    homeTarget: Math.random() > 0.5 ? left.homeTarget : right.homeTarget
+    homeTarget: Math.random() > 0.5 ? left.homeTarget : right.homeTarget,
+    attackBias: Math.random() > 0.5 ? left.attackBias : right.attackBias,
+    attackWindow: Math.random() > 0.5 ? left.attackWindow : right.attackWindow,
+    attackOffsetScale: Math.random() > 0.5 ? left.attackOffsetScale : right.attackOffsetScale,
+    attackOffsetBias: Math.random() > 0.5 ? left.attackOffsetBias : right.attackOffsetBias
   };
 }
 

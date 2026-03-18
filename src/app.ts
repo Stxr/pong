@@ -1,4 +1,10 @@
-import { ParameterizedRuleAgent, RuleBasedAgent, type RuleGenome } from './agents';
+import {
+  ParameterizedRuleAgent,
+  RuleBasedAgent,
+  getBaselineProfile,
+  type BaselineDifficulty,
+  type RuleGenome
+} from './agents';
 import { PongEnv } from './core/pongEnv';
 import { PongRenderer } from './core/renderer';
 import type { Agent, PongAction } from './core/types';
@@ -6,6 +12,7 @@ import { GeneticTrainer, parseSavedGeneticModel } from './trainers/genetic';
 
 type ControlMode = 'human-vs-agent' | 'agent-vs-agent';
 
+// 浏览器端演示入口：负责拼装 UI、环境、渲染器、控制和训练按钮。
 export function createApp(root: HTMLElement): void {
   root.innerHTML = `
     <div class="bg-grid"></div>
@@ -43,6 +50,14 @@ export function createApp(root: HTMLElement): void {
           <span>右侧策略</span>
           <select data-right-agent>
             <option value="rule">Rule-based</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>难度</span>
+          <select data-difficulty>
+            <option value="easy">Easy</option>
+            <option value="medium" selected>Medium</option>
+            <option value="hard">Hard</option>
           </select>
         </label>
         <button class="primary" data-action="restart">Restart</button>
@@ -87,6 +102,7 @@ export function createApp(root: HTMLElement): void {
   const modeSelect = root.querySelector<HTMLSelectElement>('[data-mode]');
   const leftAgentSelect = root.querySelector<HTMLSelectElement>('[data-left-agent]');
   const rightAgentSelect = root.querySelector<HTMLSelectElement>('[data-right-agent]');
+  const difficultySelect = root.querySelector<HTMLSelectElement>('[data-difficulty]');
   const restartButton = root.querySelector<HTMLButtonElement>('[data-action="restart"]');
   const trainButton = root.querySelector<HTMLButtonElement>('[data-action="train-genetic"]');
   const loadLatestButton = root.querySelector<HTMLButtonElement>('[data-action="load-latest-model"]');
@@ -103,6 +119,7 @@ export function createApp(root: HTMLElement): void {
     !modeSelect ||
     !leftAgentSelect ||
     !rightAgentSelect ||
+    !difficultySelect ||
     !restartButton ||
     !trainButton ||
     !loadLatestButton ||
@@ -116,14 +133,16 @@ export function createApp(root: HTMLElement): void {
 
   const env = new PongEnv();
   const renderer = new PongRenderer(canvas);
-  const defaultAgent = new RuleBasedAgent();
-  const trainer = new GeneticTrainer();
   const keys = new Set<string>();
   let mode: ControlMode = 'human-vs-agent';
+  let baselineDifficulty: BaselineDifficulty = 'medium';
+  let defaultAgent = createBaselineAgent(baselineDifficulty);
+  let trainer = new GeneticTrainer({ opponentDifficulty: baselineDifficulty });
   let bestGenome: RuleGenome | null = null;
   let bestGeneticAgent: Agent | null = null;
   let training = false;
 
+  // 根据 UI 选择器，解析某一侧当前应该使用的人类或智能体控制。
   const resolveAgent = (side: 'left' | 'right'): Agent | null => {
     const selected = side === 'left' ? leftAgentSelect.value : rightAgentSelect.value;
     if (selected === 'human') return null;
@@ -131,12 +150,14 @@ export function createApp(root: HTMLElement): void {
     return defaultAgent;
   };
 
+  // 把键盘输入映射成左侧球拍动作。
   const humanAction = (): PongAction => {
     if (keys.has('w') || keys.has('arrowup')) return -1;
     if (keys.has('s') || keys.has('arrowdown')) return 1;
     return 0;
   };
 
+  // 把环境状态同步到顶部 HUD。
   const syncHud = (): void => {
     const snapshot = env.getSnapshot();
     leftScoreEl.textContent = String(snapshot.leftScore);
@@ -144,22 +165,40 @@ export function createApp(root: HTMLElement): void {
     speedEl.textContent = `${snapshot.speedMultiplier.toFixed(1)}x`;
   };
 
+  // 重开一局，并立刻刷新画面。
   const restart = (): void => {
+    applyBaselineDifficulty(baselineDifficulty);
     env.reset();
     syncHud();
     renderer.render(env.getSnapshot());
   };
 
+  // 把基因参数格式化成便于展示的文本。
   const renderGenomeSummary = (genome: RuleGenome): string => {
     return [
       `deadZone=${genome.deadZone.toFixed(3)}`,
       `trackingWeight=${genome.trackingWeight.toFixed(3)}`,
       `velocityWeight=${genome.velocityWeight.toFixed(3)}`,
       `homeBias=${genome.homeBias.toFixed(3)}`,
-      `homeTarget=${genome.homeTarget.toFixed(3)}`
+      `homeTarget=${genome.homeTarget.toFixed(3)}`,
+      `attackBias=${genome.attackBias.toFixed(3)}`,
+      `attackWindow=${genome.attackWindow.toFixed(3)}`,
+      `attackOffsetScale=${genome.attackOffsetScale.toFixed(3)}`,
+      `attackOffsetBias=${genome.attackOffsetBias.toFixed(3)}`
     ].join('\n');
   };
 
+  const applyBaselineDifficulty = (difficulty: BaselineDifficulty): void => {
+    const profile = getBaselineProfile(difficulty);
+    env.setPaddleSpeed('right', env.config.maxPaddleSpeed * profile.speedScale);
+    defaultAgent = new RuleBasedAgent(profile.label, profile.agentOptions);
+  };
+
+  const rebuildTrainer = (): void => {
+    trainer = new GeneticTrainer({ opponentDifficulty: baselineDifficulty });
+  };
+
+  // 把加载或训练得到的最佳基因挂到左侧策略上。
   const applyLoadedGenome = (genome: RuleGenome, source: string): void => {
     bestGenome = genome;
     bestGeneticAgent = new ParameterizedRuleAgent(genome, 'Genetic best');
@@ -175,15 +214,23 @@ export function createApp(root: HTMLElement): void {
     leftAgentSelect.disabled = mode === 'agent-vs-agent';
     restart();
   });
+  difficultySelect.addEventListener('change', () => {
+    baselineDifficulty = difficultySelect.value as BaselineDifficulty;
+    applyBaselineDifficulty(baselineDifficulty);
+    rebuildTrainer();
+    restart();
+  });
 
   restartButton.addEventListener('click', restart);
   trainButton.addEventListener('click', async () => {
     if (training) return;
 
+    // 在前端线程里运行一个小规模遗传算法演示。
     training = true;
     trainButton.disabled = true;
     trainingStatusEl.textContent = 'Training';
     trainingOutputEl.textContent = '初始化种群并开始评估...\n';
+    rebuildTrainer();
 
     const report = await trainer.train((generationReport) => {
       trainingOutputEl.textContent =
@@ -215,6 +262,7 @@ export function createApp(root: HTMLElement): void {
   loadLatestButton.addEventListener('click', async () => {
     loadLatestButton.disabled = true;
     try {
+      // 加载预先导出的最新模型文件。
       const response = await fetch('/models/genetic-latest.json', { cache: 'no-store' });
       if (!response.ok) {
         throw new Error('Latest model not found. Run `npm run train:genetic` first.');
@@ -247,6 +295,7 @@ export function createApp(root: HTMLElement): void {
     }
   });
 
+  // 记录当前按下的控制键。
   window.addEventListener('keydown', (event) => {
     const key = event.key.toLowerCase();
     if (['w', 's', 'arrowup', 'arrowdown'].includes(key)) event.preventDefault();
@@ -258,6 +307,7 @@ export function createApp(root: HTMLElement): void {
   });
 
   let lastTime = performance.now();
+  // 主循环：采样动作、推进环境、同步 HUD、重绘画面。
   const frame = (now: number): void => {
     const dt = Math.min((now - lastTime) / 1000 || 0, 0.018);
     lastTime = now;
@@ -276,4 +326,9 @@ export function createApp(root: HTMLElement): void {
 
   restart();
   requestAnimationFrame(frame);
+}
+
+function createBaselineAgent(difficulty: BaselineDifficulty): RuleBasedAgent {
+  const profile = getBaselineProfile(difficulty);
+  return new RuleBasedAgent(profile.label, profile.agentOptions);
 }

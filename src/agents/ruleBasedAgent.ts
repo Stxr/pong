@@ -95,14 +95,14 @@ export class ParameterizedRuleAgent implements Agent {
 }
 
 export function getBaselineProfile(difficulty: BaselineDifficulty): {
-  speed: number;
+  speedScale: number;
   agentOptions: RuleBasedAgentOptions;
   label: string;
 } {
   switch (difficulty) {
     case 'easy':
       return {
-        speed: 320,
+        speedScale: 0.57,
         label: 'Easy baseline',
         agentOptions: {
           deadZone: 0.075,
@@ -114,7 +114,7 @@ export function getBaselineProfile(difficulty: BaselineDifficulty): {
       };
     case 'hard':
       return {
-        speed: 620,
+        speedScale: 1.1,
         label: 'Hard baseline',
         agentOptions: {
           deadZone: 0.01,
@@ -127,7 +127,7 @@ export function getBaselineProfile(difficulty: BaselineDifficulty): {
     case 'medium':
     default:
       return {
-        speed: 500,
+        speedScale: 0.9,
         label: 'Medium baseline',
         agentOptions: {
           deadZone: 0.028,
