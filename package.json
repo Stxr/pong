@@ -9,7 +9,9 @@
     "preview": "vite preview",
     "train:genetic": "tsx scripts/train-genetic.ts",
     "train:q-learning": "tsx scripts/train-q-learning.ts",
-    "benchmark:q-learning": "tsx scripts/benchmark-q-learning.ts"
+    "benchmark:q-learning": "tsx scripts/benchmark-q-learning.ts",
+    "train:dqn": "tsx scripts/train-dqn.ts",
+    "benchmark:dqn": "tsx scripts/benchmark-dqn.ts"
   },
   "devDependencies": {
     "@types/node": "^24.3.0",
