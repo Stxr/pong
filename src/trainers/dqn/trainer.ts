@@ -61,6 +61,29 @@ export interface DqnTrainingResult extends DqnEpisodeReport {
   };
 }
 
+export interface DqnBehaviorCloningOptions {
+  episodes: number;
+  maxStepsPerEpisode: number;
+  epochs: number;
+  batchSize: number;
+  learningRate: number;
+  opponentDifficulty: BaselineDifficulty;
+  winningScore: number;
+  hitSpeedGain: number;
+}
+
+export interface DqnDaggerOptions {
+  iterations: number;
+  episodesPerIteration: number;
+  maxStepsPerEpisode: number;
+  epochsPerIteration: number;
+  batchSize: number;
+  learningRate: number;
+  opponentDifficulty: BaselineDifficulty;
+  winningScore: number;
+  hitSpeedGain: number;
+}
+
 const DEFAULT_CONFIG: DqnTrainingConfig = {
   episodes: 12000,
   learningRate: 0.0009,
@@ -86,9 +109,11 @@ export class DqnTrainer {
   private readonly opponent: Agent;
   private onlineWeights: DqnNetworkWeights;
   private targetWeights: DqnNetworkWeights;
+  private optimizerState: AdamState;
   private readonly replay: ReplayItem[] = [];
   private replayIndex = 0;
   private totalSteps = 0;
+  private optimizationStep = 0;
 
   constructor(config: Partial<DqnTrainingConfig> = {}) {
     this.config = { ...DEFAULT_CONFIG, ...config };
@@ -96,6 +121,7 @@ export class DqnTrainer {
     this.opponent = new RuleBasedAgent(baselineProfile.label, baselineProfile.agentOptions);
     this.onlineWeights = createNetwork(OBSERVATION_MEAN.length, this.config.hiddenSize, ACTIONS.length);
     this.targetWeights = cloneNetwork(this.onlineWeights);
+    this.optimizerState = createAdamState(this.onlineWeights);
   }
 
   async train(onReport?: (report: DqnEpisodeReport) => void): Promise<DqnTrainingResult> {
@@ -207,6 +233,138 @@ export class DqnTrainer {
   loadPolicy(policy: { weights: DqnNetworkWeights }): void {
     this.onlineWeights = cloneNetwork(policy.weights);
     this.targetWeights = cloneNetwork(policy.weights);
+    this.optimizerState = createAdamState(this.onlineWeights);
+    this.optimizationStep = 0;
+  }
+
+  async pretrainWithTeacher(teacher: Agent, options: DqnBehaviorCloningOptions): Promise<{
+    datasetSize: number;
+    averageActionAgreement: number;
+  }> {
+    const dataset: Array<{ observation: PongObservation; actionIndex: number }> = [];
+    const profile = getBaselineProfile(options.opponentDifficulty);
+    const opponent = new RuleBasedAgent(profile.label, profile.agentOptions);
+
+    for (let episode = 0; episode < options.episodes; episode += 1) {
+      const env = new PongEnv({
+        winningScore: options.winningScore,
+        hitSpeedGain: options.hitSpeedGain
+      });
+      env.setPaddleSpeed('right', env.config.maxPaddleSpeed * profile.speedScale);
+      teacher.reset?.();
+      env.reset();
+
+      let steps = 0;
+      while (!env.getSnapshot().finished && steps < options.maxStepsPerEpisode) {
+        const observation = env.getObservation('left');
+        const teacherAction = teacher.act(observation);
+        dataset.push({
+          observation,
+          actionIndex: actionToIndex(teacherAction)
+        });
+        env.step(teacherAction, opponent.act(env.getObservation('right')));
+        steps += 1;
+      }
+    }
+
+    for (let epoch = 0; epoch < options.epochs; epoch += 1) {
+      const batch = sampleSupervised(dataset, options.batchSize);
+      const gradients = zeroGradients(this.onlineWeights);
+
+      for (const item of batch) {
+        const input = normalizeObservation(item.observation, OBSERVATION_MEAN, OBSERVATION_SCALE);
+        backwardClassification(this.onlineWeights, input, item.actionIndex, gradients);
+      }
+
+      this.optimizationStep += 1;
+      applyAdamGradients(
+        this.onlineWeights,
+        gradients,
+        this.optimizerState,
+        options.learningRate / batch.length,
+        this.optimizationStep
+      );
+      await yieldControl();
+    }
+
+    this.targetWeights = cloneNetwork(this.onlineWeights);
+
+    let matches = 0;
+    for (const item of sampleSupervised(dataset, Math.min(2000, dataset.length))) {
+      const predicted = this.selectActionIndex(item.observation, 0);
+      if (predicted === item.actionIndex) matches += 1;
+    }
+
+    return {
+      datasetSize: dataset.length,
+      averageActionAgreement: dataset.length === 0 ? 0 : matches / Math.min(2000, dataset.length)
+    };
+  }
+
+  async daggerWithTeacher(teacher: Agent, options: DqnDaggerOptions): Promise<{
+    datasetSize: number;
+    averageActionAgreement: number;
+  }> {
+    const dataset: Array<{ observation: PongObservation; actionIndex: number }> = [];
+    const profile = getBaselineProfile(options.opponentDifficulty);
+    const opponent = new RuleBasedAgent(profile.label, profile.agentOptions);
+
+    for (let iteration = 0; iteration < options.iterations; iteration += 1) {
+      for (let episode = 0; episode < options.episodesPerIteration; episode += 1) {
+        const env = new PongEnv({
+          winningScore: options.winningScore,
+          hitSpeedGain: options.hitSpeedGain
+        });
+        env.setPaddleSpeed('right', env.config.maxPaddleSpeed * profile.speedScale);
+        teacher.reset?.();
+        env.reset();
+
+        let steps = 0;
+        while (!env.getSnapshot().finished && steps < options.maxStepsPerEpisode) {
+          const observation = env.getObservation('left');
+          dataset.push({
+            observation,
+            actionIndex: actionToIndex(teacher.act(observation))
+          });
+          env.step(ACTIONS[this.selectActionIndex(observation, 0)], opponent.act(env.getObservation('right')));
+          steps += 1;
+        }
+      }
+
+      for (let epoch = 0; epoch < options.epochsPerIteration; epoch += 1) {
+        const batch = sampleSupervised(dataset, options.batchSize);
+        const gradients = zeroGradients(this.onlineWeights);
+
+        for (const item of batch) {
+          const input = normalizeObservation(item.observation, OBSERVATION_MEAN, OBSERVATION_SCALE);
+          backwardClassification(this.onlineWeights, input, item.actionIndex, gradients);
+        }
+
+        this.optimizationStep += 1;
+        applyAdamGradients(
+          this.onlineWeights,
+          gradients,
+          this.optimizerState,
+          options.learningRate / batch.length,
+          this.optimizationStep
+        );
+      }
+
+      await yieldControl();
+    }
+
+    this.targetWeights = cloneNetwork(this.onlineWeights);
+
+    let matches = 0;
+    for (const item of sampleSupervised(dataset, Math.min(2000, dataset.length))) {
+      const predicted = this.selectActionIndex(item.observation, 0);
+      if (predicted === item.actionIndex) matches += 1;
+    }
+
+    return {
+      datasetSize: dataset.length,
+      averageActionAgreement: dataset.length === 0 ? 0 : matches / Math.min(2000, dataset.length)
+    };
   }
 
   private selectActionIndex(observation: PongObservation, epsilon: number): number {
@@ -249,7 +407,14 @@ export class DqnTrainer {
       backward(this.onlineWeights, input, item.actionIndex, targetQ, gradients);
     }
 
-    applyGradients(this.onlineWeights, gradients, this.config.learningRate / batch.length);
+    this.optimizationStep += 1;
+    applyAdamGradients(
+      this.onlineWeights,
+      gradients,
+      this.optimizerState,
+      this.config.learningRate / batch.length,
+      this.optimizationStep
+    );
   }
 }
 
@@ -293,6 +458,30 @@ function zeroGradients(weights: DqnNetworkWeights): DqnNetworkWeights {
     b1: weights.b1.map(() => 0),
     w2: weights.w2.map((row) => row.map(() => 0)),
     b2: weights.b2.map(() => 0)
+  };
+}
+
+interface AdamState {
+  mw1: number[][];
+  vw1: number[][];
+  mb1: number[];
+  vb1: number[];
+  mw2: number[][];
+  vw2: number[][];
+  mb2: number[];
+  vb2: number[];
+}
+
+function createAdamState(weights: DqnNetworkWeights): AdamState {
+  return {
+    mw1: weights.w1.map((row) => row.map(() => 0)),
+    vw1: weights.w1.map((row) => row.map(() => 0)),
+    mb1: weights.b1.map(() => 0),
+    vb1: weights.b1.map(() => 0),
+    mw2: weights.w2.map((row) => row.map(() => 0)),
+    vw2: weights.w2.map((row) => row.map(() => 0)),
+    mb2: weights.b2.map(() => 0),
+    vb2: weights.b2.map(() => 0)
   };
 }
 
@@ -348,24 +537,152 @@ function backward(
   }
 }
 
-function applyGradients(weights: DqnNetworkWeights, gradients: DqnNetworkWeights, learningRate: number): void {
+function backwardClassification(
+  weights: DqnNetworkWeights,
+  input: number[],
+  actionIndex: number,
+  gradients: DqnNetworkWeights
+): void {
+  const hiddenPre = new Array(weights.hiddenSize).fill(0);
+  const hidden = new Array(weights.hiddenSize).fill(0);
+
   for (let row = 0; row < weights.hiddenSize; row += 1) {
-    weights.b1[row] -= learningRate * gradients.b1[row];
+    let total = weights.b1[row];
     for (let column = 0; column < weights.inputSize; column += 1) {
-      weights.w1[row][column] -= learningRate * gradients.w1[row][column];
+      total += weights.w1[row][column] * input[column];
+    }
+    hiddenPre[row] = total;
+    hidden[row] = total > 0 ? total : 0;
+  }
+
+  const logits = new Array(weights.outputSize).fill(0);
+  for (let row = 0; row < weights.outputSize; row += 1) {
+    let total = weights.b2[row];
+    for (let column = 0; column < weights.hiddenSize; column += 1) {
+      total += weights.w2[row][column] * hidden[column];
+    }
+    logits[row] = total;
+  }
+
+  const probabilities = softmax(logits);
+  const outputDelta = probabilities.map((value, index) => value - (index === actionIndex ? 1 : 0));
+
+  for (let row = 0; row < weights.outputSize; row += 1) {
+    gradients.b2[row] += outputDelta[row];
+    for (let column = 0; column < weights.hiddenSize; column += 1) {
+      gradients.w2[row][column] += outputDelta[row] * hidden[column];
     }
   }
 
-  for (let row = 0; row < weights.outputSize; row += 1) {
-    weights.b2[row] -= learningRate * gradients.b2[row];
-    for (let column = 0; column < weights.hiddenSize; column += 1) {
-      weights.w2[row][column] -= learningRate * gradients.w2[row][column];
+  for (let hiddenIndex = 0; hiddenIndex < weights.hiddenSize; hiddenIndex += 1) {
+    let hiddenDelta = 0;
+    for (let outputIndex = 0; outputIndex < weights.outputSize; outputIndex += 1) {
+      hiddenDelta += outputDelta[outputIndex] * weights.w2[outputIndex][hiddenIndex];
+    }
+    if (hiddenPre[hiddenIndex] <= 0) hiddenDelta = 0;
+
+    gradients.b1[hiddenIndex] += hiddenDelta;
+    for (let inputIndex = 0; inputIndex < weights.inputSize; inputIndex += 1) {
+      gradients.w1[hiddenIndex][inputIndex] += hiddenDelta * input[inputIndex];
     }
   }
 }
 
+function applyAdamGradients(
+  weights: DqnNetworkWeights,
+  gradients: DqnNetworkWeights,
+  state: AdamState,
+  learningRate: number,
+  step: number
+): void {
+  const beta1 = 0.9;
+  const beta2 = 0.999;
+  const epsilon = 1e-8;
+
+  for (let row = 0; row < weights.hiddenSize; row += 1) {
+    updateAdamScalar(weights.b1, state.mb1, state.vb1, row, gradients.b1[row], learningRate, step, beta1, beta2, epsilon);
+    for (let column = 0; column < weights.inputSize; column += 1) {
+      updateAdamScalarMatrix(
+        weights.w1,
+        state.mw1,
+        state.vw1,
+        row,
+        column,
+        gradients.w1[row][column],
+        learningRate,
+        step,
+        beta1,
+        beta2,
+        epsilon
+      );
+    }
+  }
+
+  for (let row = 0; row < weights.outputSize; row += 1) {
+    updateAdamScalar(weights.b2, state.mb2, state.vb2, row, gradients.b2[row], learningRate, step, beta1, beta2, epsilon);
+    for (let column = 0; column < weights.hiddenSize; column += 1) {
+      updateAdamScalarMatrix(
+        weights.w2,
+        state.mw2,
+        state.vw2,
+        row,
+        column,
+        gradients.w2[row][column],
+        learningRate,
+        step,
+        beta1,
+        beta2,
+        epsilon
+      );
+    }
+  }
+}
+
+function updateAdamScalar(
+  values: number[],
+  mean: number[],
+  variance: number[],
+  index: number,
+  gradient: number,
+  learningRate: number,
+  step: number,
+  beta1: number,
+  beta2: number,
+  epsilon: number
+): void {
+  mean[index] = beta1 * mean[index] + (1 - beta1) * gradient;
+  variance[index] = beta2 * variance[index] + (1 - beta2) * gradient * gradient;
+  const meanHat = mean[index] / (1 - Math.pow(beta1, step));
+  const varianceHat = variance[index] / (1 - Math.pow(beta2, step));
+  values[index] -= learningRate * meanHat / (Math.sqrt(varianceHat) + epsilon);
+}
+
+function updateAdamScalarMatrix(
+  values: number[][],
+  mean: number[][],
+  variance: number[][],
+  row: number,
+  column: number,
+  gradient: number,
+  learningRate: number,
+  step: number,
+  beta1: number,
+  beta2: number,
+  epsilon: number
+): void {
+  mean[row][column] = beta1 * mean[row][column] + (1 - beta1) * gradient;
+  variance[row][column] = beta2 * variance[row][column] + (1 - beta2) * gradient * gradient;
+  const meanHat = mean[row][column] / (1 - Math.pow(beta1, step));
+  const varianceHat = variance[row][column] / (1 - Math.pow(beta2, step));
+  values[row][column] -= learningRate * meanHat / (Math.sqrt(varianceHat) + epsilon);
+}
+
 function sampleReplay(replay: ReplayItem[], batchSize: number): ReplayItem[] {
   return Array.from({ length: batchSize }, () => replay[Math.floor(Math.random() * replay.length)]);
+}
+
+function sampleSupervised<T>(dataset: T[], batchSize: number): T[] {
+  return Array.from({ length: batchSize }, () => dataset[Math.floor(Math.random() * dataset.length)]);
 }
 
 function yieldControl(): Promise<void> {
@@ -413,4 +730,17 @@ function getPaddleCenter(observation: PongObservation): number {
 
 function randomInRange(min: number, max: number): number {
   return min + Math.random() * (max - min);
+}
+
+function actionToIndex(action: PongAction): number {
+  if (action === -1) return 0;
+  if (action === 0) return 1;
+  return 2;
+}
+
+function softmax(values: number[]): number[] {
+  const maxValue = Math.max(...values);
+  const exps = values.map((value) => Math.exp(value - maxValue));
+  const total = exps.reduce((sum, value) => sum + value, 0);
+  return exps.map((value) => value / total);
 }

@@ -12,6 +12,7 @@ async function main(): Promise<void> {
   const matches = readNumberEnv('DQN_BENCHMARK_MATCHES', 100);
   const winningScore = readNumberEnv('DQN_WINNING_SCORE', 7);
   const hitSpeedGain = readNumberEnv('DQN_HIT_SPEED_GAIN', 0.045);
+  const maxSteps = readNumberEnv('DQN_BENCHMARK_MAX_STEPS', 24000);
   const difficulties = readDifficultyListEnv('DQN_BENCHMARK_DIFFICULTIES', ['easy', 'medium', 'hard']);
   const model = parseSavedDqnModel(await readFile(modelPath, 'utf8'));
   const agent = new DqnAgent({
@@ -21,10 +22,10 @@ async function main(): Promise<void> {
   }, 'Benchmarked DQN');
 
   console.log(`Benchmark model=${modelPath}`);
-  console.log(`matches=${matches} winningScore=${winningScore} hitSpeedGain=${hitSpeedGain}`);
+  console.log(`matches=${matches} winningScore=${winningScore} hitSpeedGain=${hitSpeedGain} maxSteps=${maxSteps}`);
 
   for (const difficulty of difficulties) {
-    const result = benchmarkDifficulty(agent, difficulty, matches, winningScore, hitSpeedGain);
+    const result = benchmarkDifficulty(agent, difficulty, matches, winningScore, hitSpeedGain, maxSteps);
     console.log(
       [
         `difficulty=${difficulty}`,
@@ -44,7 +45,8 @@ function benchmarkDifficulty(
   difficulty: BaselineDifficulty,
   matches: number,
   winningScore: number,
-  hitSpeedGain: number
+  hitSpeedGain: number,
+  maxSteps: number
 ): {
   wins: number;
   losses: number;
@@ -69,7 +71,7 @@ function benchmarkDifficulty(
     env.reset();
 
     let steps = 0;
-    while (!env.getSnapshot().finished && steps < 3600) {
+    while (!env.getSnapshot().finished && steps < maxSteps) {
       const leftAction = agent.act(env.getObservation('left'));
       const rightAction = opponent.act(env.getObservation('right'));
       env.step(leftAction, rightAction);

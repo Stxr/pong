@@ -7,6 +7,8 @@
 - [遗传算法训练说明](./docs/genetic-algorithm.md)
 - [Q-learning 训练说明](./docs/q-learning.md)
 - [Q-learning 迭代记录](./docs/q-learning-iteration-log.md)
+- [DQN 训练说明](./docs/dqn.md)
+- [DQN 迭代记录](./docs/dqn-iteration-log.md)
 
 ## 为什么这次改造值得做
 
@@ -71,6 +73,7 @@ while (true) {
 - 模型产物：`artifacts/q-learning/latest.json` 与 `public/models/q-learning-latest.json`
 - `.env` 默认走课程训练：`easy -> easy -> medium -> medium -> hard`
 - 这版适合先验证 reward、状态设计和训练闭环；如果效果稳定，再往 DQN 升级
+- DQN 第一版也已接入，但当前迭代记录显示它还没有稳定打赢 `hard`
 
 ### 遗传算法
 
