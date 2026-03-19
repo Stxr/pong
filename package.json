@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "train:genetic": "tsx scripts/train-genetic.ts"
+    "train:genetic": "tsx scripts/train-genetic.ts",
+    "train:q-learning": "tsx scripts/train-q-learning.ts",
+    "benchmark:q-learning": "tsx scripts/benchmark-q-learning.ts"
   },
   "devDependencies": {
     "@types/node": "^24.3.0",

@@ -5,6 +5,8 @@
 ## 文档
 
 - [遗传算法训练说明](./docs/genetic-algorithm.md)
+- [Q-learning 训练说明](./docs/q-learning.md)
+- [Q-learning 迭代记录](./docs/q-learning-iteration-log.md)
 
 ## 为什么这次改造值得做
 
@@ -14,6 +16,7 @@
 - `src/core/renderer.ts`: 纯渲染层，只消费快照
 - `src/agents/`: 放不同算法的策略包装器
 - `src/trainers/genetic/`: 遗传算法训练器、种群评估和进化逻辑
+- `src/trainers/qLearning/`: 基于离散状态的 tabular Q-learning 训练器和模型序列化
 - `src/app.ts`: 浏览器演示入口，用于手玩和观察 agent 行为
 
 ## 为什么可以继续用 TypeScript
@@ -28,7 +31,7 @@
 
 1. 先用 TS 写 `Rule-based` 和 `Random` baseline
 2. 再写遗传算法，优化一组简单参数
-3. 再实现一个离散动作版 DQN 或 PPO 接口
+3. 先实现一个离散状态版 Q-learning baseline
 4. 最后如果你想用 Stable-Baselines3，再做 Python bridge
 
 ## 环境接口
@@ -60,10 +63,14 @@ while (true) {
 
 ### 强化学习
 
-- 增加 episode runner
-- 增加 replay buffer
-- 增加离散动作网络
-- 跑 DQN baseline
+- 当前已补一版最小可运行的 `tabular Q-learning`
+- 状态来自 `PongObservation` 的离散分桶
+- 动作为 `[-1, 0, 1]`
+- 页面入口：点击 `Train Left RL`
+- 后台训练：运行 `npm run train:q-learning`
+- 模型产物：`artifacts/q-learning/latest.json` 与 `public/models/q-learning-latest.json`
+- `.env` 默认走课程训练：`easy -> easy -> medium -> medium -> hard`
+- 这版适合先验证 reward、状态设计和训练闭环；如果效果稳定，再往 DQN 升级
 
 ### 遗传算法
 
@@ -80,6 +87,13 @@ while (true) {
 - 页面入口：点击 `Train GA`，训练完成后可直接让左侧使用最佳基因策略
 - 后台训练：运行 `npm run train:genetic`，会把最佳模型保存到 `artifacts/genetic/latest.json`
 - 页面加载：可点击 `Load Latest Model` 加载 `public/models/genetic-latest.json`，也可手动导入 JSON 模型文件
+
+前端现在支持两类模型：
+
+- `Genetic model`
+- `RL model`
+
+`Load Latest` 会根据当前选中的模型类型加载对应的 latest 文件；`Import JSON` 会自动识别 GA 或 Q-learning 模型。
 
 ### 工程化
 
@@ -98,6 +112,7 @@ npm run dev
 
 ```bash
 npm run train:genetic
+npm run train:q-learning
 ```
 
 也可以通过 `.env` 配置遗传训练参数：

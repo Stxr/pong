@@ -48,6 +48,12 @@ export interface GeneticCandidate {
   averageRally: number;
   // 平均每场对战的累计击球次数，更接近“总回合数”概念。
   averageHits: number;
+  // 平均每场对战左侧球拍的累计移动距离。
+  averageMovement: number;
+  // 平均每次左侧成功接球前、且仅在危险区内发生的补救移动量。
+  averageInterceptAdjustment: number;
+  // 平均每次左侧击球后、到对方回击前的额外移动量，越低越稳定。
+  averagePostHitMovement: number;
   // 平均每场比赛使用的步数，越低通常代表越快结束比赛。
   averageSteps: number;
 }
@@ -151,13 +157,18 @@ function evaluateGenome(
   opponent: Agent,
   config: GeneticTrainingConfig
 ): GeneticCandidate {
-  // 适应度明确以“先赢球，再追求更少回合” 为核心。
+  // 适应度明确以“先赢球，再比较每一分的平均效率” 为核心。
   let totalFitness = 0;
   let wins = 0;
   let draws = 0;
   let losses = 0;
   let rallyTotal = 0;
   let hitTotal = 0;
+  let movementTotal = 0;
+  let interceptAdjustmentTotal = 0;
+  let interceptCountTotal = 0;
+  let postHitMovementTotal = 0;
+  let postHitWindowTotal = 0;
   let stepTotal = 0;
 
   for (let match = 0; match < config.evaluationMatches; match += 1) {
@@ -179,23 +190,45 @@ function evaluateGenome(
     }
 
     const snapshot = env.getSnapshot();
+    const completedPoints = Math.max(1, snapshot.leftScore + snapshot.rightScore);
+    const hitsPerPoint = snapshot.totalHits / completedPoints;
+    const movementPerPoint = snapshot.leftMovement / completedPoints;
+    const interceptAdjustmentPerHit = snapshot.leftInterceptAdjustment / Math.max(1, snapshot.leftIntercepts);
+    const postHitMovementPerWindow = snapshot.leftPostHitMovement / Math.max(1, snapshot.leftPostHitWindows);
+    const stepsPerPoint = steps / completedPoints;
     const scoreDelta = snapshot.leftScore - snapshot.rightScore;
     const outcomeScore = getOutcomeScore(snapshot.winner);
-    const scoreBonus = scoreDelta * 160;
+    const scoreBonus = (scoreDelta / config.winningScore) * 1600;
     const pointsBonus = snapshot.leftScore * 40 - snapshot.rightScore * 55;
-    const stepPenalty = (steps / config.maxStepsPerMatch) * 10;
-    const hitPenalty = getHitPenalty(snapshot.winner, snapshot.totalHits);
-    const quadraticHitPenalty = getQuadraticHitPenalty(snapshot.winner, snapshot.totalHits);
-    const fastWinBonus = getFastWinBonus(snapshot.winner, snapshot.totalHits);
+    const stepPenalty = getPerPointStepPenalty(stepsPerPoint, config.maxStepsPerMatch);
+    const hitPenalty = getPerPointHitPenalty(snapshot.winner, hitsPerPoint);
+    const movementPenalty = getPerPointMovementPenalty(snapshot.winner, movementPerPoint);
+    const interceptPenalty = getInterceptAdjustmentPenalty(snapshot.winner, interceptAdjustmentPerHit);
+    const postHitPenalty = getPostHitMovementPenalty(snapshot.winner, postHitMovementPerWindow);
+    const fastPointBonus = getFastPointBonus(snapshot.winner, hitsPerPoint);
 
     if (snapshot.winner === 'left') wins += 1;
     else if (snapshot.winner === 'right') losses += 1;
     else draws += 1;
     rallyTotal += snapshot.rallyHits;
     hitTotal += snapshot.totalHits;
+    movementTotal += snapshot.leftMovement;
+    interceptAdjustmentTotal += snapshot.leftInterceptAdjustment;
+    interceptCountTotal += snapshot.leftIntercepts;
+    postHitMovementTotal += snapshot.leftPostHitMovement;
+    postHitWindowTotal += snapshot.leftPostHitWindows;
     stepTotal += steps;
-    // 先把“赢球”放在绝对优先级，再在赢球样本中偏好更少的累计击球次数。
-    totalFitness += outcomeScore + scoreBonus + pointsBonus + fastWinBonus - stepPenalty - hitPenalty - quadraticHitPenalty;
+    // 先把“赢球”放在绝对优先级，再比较单独每一分的平均效率与移动成本。
+    totalFitness +=
+      outcomeScore +
+      scoreBonus +
+      pointsBonus +
+      fastPointBonus -
+      stepPenalty -
+      hitPenalty -
+      movementPenalty -
+      interceptPenalty -
+      postHitPenalty;
   }
 
   return {
@@ -206,6 +239,9 @@ function evaluateGenome(
     losses,
     averageRally: rallyTotal / config.evaluationMatches,
     averageHits: hitTotal / config.evaluationMatches,
+    averageMovement: movementTotal / config.evaluationMatches,
+    averageInterceptAdjustment: interceptAdjustmentTotal / Math.max(1, interceptCountTotal),
+    averagePostHitMovement: postHitMovementTotal / Math.max(1, postHitWindowTotal),
     averageSteps: stepTotal / config.evaluationMatches
   };
 }
@@ -233,19 +269,34 @@ function getOutcomeScore(winner: PaddleSide | null): number {
   return -400;
 }
 
-function getHitPenalty(winner: PaddleSide | null, totalHits: number): number {
-  // 赢球后再重点比较“谁用更少击球拿下比赛”。
-  return winner === 'left' ? totalHits * 6 : totalHits * 0.8;
+function getPerPointHitPenalty(winner: PaddleSide | null, hitsPerPoint: number): number {
+  // 每一分都会重置球速，因此这里比较“平均每分花了多少击球”更合理。
+  return winner === 'left' ? hitsPerPoint * 130 : hitsPerPoint * 45;
 }
 
-function getQuadraticHitPenalty(winner: PaddleSide | null, totalHits: number): number {
-  // 只对赢球样本增加额外惩罚，进一步压缩“慢赢”。
-  return winner === 'left' ? (totalHits * totalHits) / 40 : 0;
+function getPerPointStepPenalty(stepsPerPoint: number, maxStepsPerMatch: number): number {
+  // 步数仍然作为次级信号存在，但按“每分平均步数”来算，避免长局天然吃亏。
+  return (stepsPerPoint / maxStepsPerMatch) * 800;
 }
 
-function getFastWinBonus(winner: PaddleSide | null, totalHits: number): number {
-  // 额外奖励较快的胜利，但不再依赖外部手动阈值配置。
-  return winner === 'left' ? Math.max(0, 120 - totalHits) * 10 : 0;
+function getPerPointMovementPenalty(winner: PaddleSide | null, movementPerPoint: number): number {
+  // 只在已经赢球时，进一步偏好“更省移动”的策略。
+  return winner === 'left' ? movementPerPoint * 0.08 : 0;
+}
+
+function getInterceptAdjustmentPenalty(winner: PaddleSide | null, interceptAdjustmentPerHit: number): number {
+  // 危险区内的最后补救移动越少，越接近“提前预判站位”。
+  return winner === 'left' ? interceptAdjustmentPerHit * 2.4 : 0;
+}
+
+function getPostHitMovementPenalty(winner: PaddleSide | null, postHitMovementPerWindow: number): number {
+  // 自己刚击球后还持续乱动，通常意味着没有提前回到稳定位。
+  return winner === 'left' ? postHitMovementPerWindow * 1.6 : 0;
+}
+
+function getFastPointBonus(winner: PaddleSide | null, hitsPerPoint: number): number {
+  // 对“平均每分更快拿下”的胜利给额外奖励，不再使用整场累计击球数。
+  return winner === 'left' ? Math.max(0, 35 - hitsPerPoint) * 35 : 0;
 }
 
 function evolvePopulation(evaluated: GeneticCandidate[], config: GeneticTrainingConfig): RuleGenome[] {

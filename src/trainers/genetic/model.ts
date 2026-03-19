@@ -17,6 +17,9 @@ export interface SavedGeneticModel {
     losses: number;
     averageRally: number;
     averageHits: number;
+    averageMovement: number;
+    averageInterceptAdjustment: number;
+    averagePostHitMovement: number;
     averageSteps: number;
   };
 }
@@ -42,6 +45,9 @@ export function buildSavedGeneticModel(
       losses: report.best.losses,
       averageRally: report.best.averageRally,
       averageHits: report.best.averageHits,
+      averageMovement: report.best.averageMovement,
+      averageInterceptAdjustment: report.best.averageInterceptAdjustment,
+      averagePostHitMovement: report.best.averagePostHitMovement,
       averageSteps: report.best.averageSteps
     }
   };

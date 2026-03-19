@@ -1,9 +1,11 @@
-import 'dotenv/config';
+import { config as loadDotenv } from 'dotenv';
 import { readFile } from 'node:fs/promises';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { BaselineDifficulty } from '../src/agents/index.ts';
 import { GeneticTrainer, buildSavedGeneticModel, parseSavedGeneticModel } from '../src/trainers/genetic/index.ts';
+
+loadDotenv();
 
 // Node 侧无界面训练入口，适合跑较长时间的遗传算法实验。
 // 会优先读取项目根目录下的 .env，再回退到代码里的默认值。
@@ -26,7 +28,7 @@ async function main(): Promise<void> {
 
   console.log('Starting headless genetic training...');
   console.log(
-    `population=${trainer.config.populationSize} generations=${trainer.config.generations} matches=${trainer.config.evaluationMatches} winningScore=${trainer.config.winningScore} hitSpeedGain=${trainer.config.hitSpeedGain}`
+    `population=${trainer.config.populationSize} generations=${trainer.config.generations} matches=${trainer.config.evaluationMatches} winningScore=${trainer.config.winningScore} hitSpeedGain=${trainer.config.hitSpeedGain} maxSteps=${trainer.config.maxStepsPerMatch} opponent=${trainer.config.opponentDifficulty}`
   );
   if (initialGenome) {
     console.log(`initModel=${readStringEnv('GENETIC_INIT_MODEL') ?? 'loaded'}`);
@@ -42,6 +44,9 @@ async function main(): Promise<void> {
         `avg=${generationReport.averageFitness.toFixed(3)}`,
         `record=${generationReport.best.wins}-${generationReport.best.draws}-${generationReport.best.losses}`,
         `hits=${generationReport.best.averageHits.toFixed(1)}`,
+        `move=${generationReport.best.averageMovement.toFixed(1)}`,
+        `lateAdj=${generationReport.best.averageInterceptAdjustment.toFixed(1)}`,
+        `postHit=${generationReport.best.averagePostHitMovement.toFixed(1)}`,
         `steps=${generationReport.best.averageSteps.toFixed(1)}`
       ].join(' ')
     );

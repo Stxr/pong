@@ -21,6 +21,7 @@ const DEFAULT_REWARD: RewardConfig = {
 
 const INITIAL_BALL_SPEED = 520;
 const INITIAL_VERTICAL_SPEED_RANGE = 360;
+const DANGER_ZONE_X_RATIO = 0.25;
 
 // 环境默认配置。
 const DEFAULT_CONFIG: PongEnvConfig = {
@@ -28,7 +29,7 @@ const DEFAULT_CONFIG: PongEnvConfig = {
   height: 720,
   winningScore: 7,
   fixedDt: 1 / 60,
-  maxBallSpeed: 5250,
+  maxBallSpeed: 2250,
   maxPaddleSpeed: 500,
   hitSpeedGain: 0.045,
   reward: DEFAULT_REWARD
@@ -45,6 +46,24 @@ interface InternalState {
   winner: PaddleSide | null;
   rallyHits: number;
   totalHits: number;
+  leftMovement: number;
+  rightMovement: number;
+  leftLateAdjustmentMovement: number;
+  rightLateAdjustmentMovement: number;
+  leftLateAdjustmentActive: boolean;
+  rightLateAdjustmentActive: boolean;
+  leftInterceptAdjustment: number;
+  rightInterceptAdjustment: number;
+  leftIntercepts: number;
+  rightIntercepts: number;
+  leftPostHitMovement: number;
+  rightPostHitMovement: number;
+  leftPostHitCurrentMovement: number;
+  rightPostHitCurrentMovement: number;
+  leftPostHitActive: boolean;
+  rightPostHitActive: boolean;
+  leftPostHitWindows: number;
+  rightPostHitWindows: number;
   left: PaddleState;
   right: PaddleState;
   ball: BallState;
@@ -77,6 +96,24 @@ export class PongEnv {
       winner: null,
       rallyHits: 0,
       totalHits: 0,
+      leftMovement: 0,
+      rightMovement: 0,
+      leftLateAdjustmentMovement: 0,
+      rightLateAdjustmentMovement: 0,
+      leftLateAdjustmentActive: false,
+      rightLateAdjustmentActive: false,
+      leftInterceptAdjustment: 0,
+      rightInterceptAdjustment: 0,
+      leftIntercepts: 0,
+      rightIntercepts: 0,
+      leftPostHitMovement: 0,
+      rightPostHitMovement: 0,
+      leftPostHitCurrentMovement: 0,
+      rightPostHitCurrentMovement: 0,
+      leftPostHitActive: false,
+      rightPostHitActive: false,
+      leftPostHitWindows: 0,
+      rightPostHitWindows: 0,
       left: { x: 46, y: 0, width: 18, height: 124, speed: this.config.maxPaddleSpeed },
       right: { x: this.config.width - 64, y: 0, width: 18, height: 124, speed: this.config.maxPaddleSpeed },
       ball: { x: 0, y: 0, radius: 12, vx: INITIAL_BALL_SPEED, vy: 220 },
@@ -97,6 +134,24 @@ export class PongEnv {
     this.state.winner = null;
     this.state.rallyHits = 0;
     this.state.totalHits = 0;
+    this.state.leftMovement = 0;
+    this.state.rightMovement = 0;
+    this.state.leftLateAdjustmentMovement = 0;
+    this.state.rightLateAdjustmentMovement = 0;
+    this.state.leftLateAdjustmentActive = false;
+    this.state.rightLateAdjustmentActive = false;
+    this.state.leftInterceptAdjustment = 0;
+    this.state.rightInterceptAdjustment = 0;
+    this.state.leftIntercepts = 0;
+    this.state.rightIntercepts = 0;
+    this.state.leftPostHitMovement = 0;
+    this.state.rightPostHitMovement = 0;
+    this.state.leftPostHitCurrentMovement = 0;
+    this.state.rightPostHitCurrentMovement = 0;
+    this.state.leftPostHitActive = false;
+    this.state.rightPostHitActive = false;
+    this.state.leftPostHitWindows = 0;
+    this.state.rightPostHitWindows = 0;
     this.state.left.y = this.config.height / 2 - this.state.left.height / 2;
     this.state.right.y = this.config.height / 2 - this.state.right.height / 2;
     this.resetBall(direction);
@@ -131,6 +186,12 @@ export class PongEnv {
           scorer: null,
           rallyHits: this.state.rallyHits,
           totalHits: this.state.totalHits,
+          leftMovement: this.state.leftMovement,
+          rightMovement: this.state.rightMovement,
+          leftInterceptAdjustment: this.state.leftInterceptAdjustment,
+          leftIntercepts: this.state.leftIntercepts,
+          leftPostHitMovement: this.state.leftPostHitMovement,
+          leftPostHitWindows: this.state.leftPostHitWindows,
           leftScore: this.state.leftScore,
           rightScore: this.state.rightScore
         }
@@ -147,6 +208,12 @@ export class PongEnv {
         scorer: this.state.finished ? this.state.winner : null,
         rallyHits: this.state.rallyHits,
         totalHits: this.state.totalHits,
+        leftMovement: this.state.leftMovement,
+        rightMovement: this.state.rightMovement,
+        leftInterceptAdjustment: this.state.leftInterceptAdjustment,
+        leftIntercepts: this.state.leftIntercepts,
+        leftPostHitMovement: this.state.leftPostHitMovement,
+        leftPostHitWindows: this.state.leftPostHitWindows,
         leftScore: this.state.leftScore,
         rightScore: this.state.rightScore
       }
@@ -168,6 +235,12 @@ export class PongEnv {
       rightScore: this.state.rightScore,
       rallyHits: this.state.rallyHits,
       totalHits: this.state.totalHits,
+      leftMovement: this.state.leftMovement,
+      rightMovement: this.state.rightMovement,
+      leftInterceptAdjustment: this.state.leftInterceptAdjustment,
+      leftIntercepts: this.state.leftIntercepts,
+      leftPostHitMovement: this.state.leftPostHitMovement,
+      leftPostHitWindows: this.state.leftPostHitWindows,
       left: { ...this.state.left },
       right: { ...this.state.right },
       ball: { ...this.state.ball },
@@ -198,12 +271,20 @@ export class PongEnv {
     // reward 以左侧为主视角：空转先给微小惩罚，后面再叠加击球/得分结果。
     let reward = this.config.reward.idleStep;
     let scorer: PaddleSide | null = null;
+    const previousLeftY = left.y;
+    const previousRightY = right.y;
 
     // 先根据动作更新球拍位置，并限制在场地内。
     left.y += left.speed * dt * leftAction;
     right.y += right.speed * dt * rightAction;
     left.y = this.clamp(left.y, 18, this.config.height - left.height - 18);
     right.y = this.clamp(right.y, 18, this.config.height - right.height - 18);
+    const leftStepMovement = Math.abs(left.y - previousLeftY);
+    const rightStepMovement = Math.abs(right.y - previousRightY);
+    this.state.leftMovement += leftStepMovement;
+    this.state.rightMovement += rightStepMovement;
+    if (this.state.leftPostHitActive) this.state.leftPostHitCurrentMovement += leftStepMovement;
+    if (this.state.rightPostHitActive) this.state.rightPostHitCurrentMovement += rightStepMovement;
 
     // 记录残影轨迹，仅用于渲染表现。
     this.state.trail.push({ x: ball.x, y: ball.y });
@@ -212,6 +293,20 @@ export class PongEnv {
     // 更新球的位置。
     ball.x += ball.vx * dt;
     ball.y += ball.vy * dt;
+
+    // 只在球进入靠近球拍的危险区后，才统计“最后补救移动”。
+    if (ball.vx < 0 && ball.x / this.config.width < DANGER_ZONE_X_RATIO) {
+      this.state.leftLateAdjustmentActive = true;
+    }
+    if (ball.vx > 0 && (this.config.width - ball.x) / this.config.width < DANGER_ZONE_X_RATIO) {
+      this.state.rightLateAdjustmentActive = true;
+    }
+    if (this.state.leftLateAdjustmentActive && ball.vx < 0) {
+      this.state.leftLateAdjustmentMovement += leftStepMovement;
+    }
+    if (this.state.rightLateAdjustmentActive && ball.vx > 0) {
+      this.state.rightLateAdjustmentMovement += rightStepMovement;
+    }
 
     // 上下边界反弹。
     if (ball.y - ball.radius <= 16) {
@@ -270,6 +365,37 @@ export class PongEnv {
       this.state.speedMultiplier = Math.min(baseSpeed / INITIAL_BALL_SPEED, 2.5);
       this.state.rallyHits += 1;
       this.state.totalHits += 1;
+      if (side === 'left') {
+        this.state.leftInterceptAdjustment += this.state.leftLateAdjustmentMovement;
+        this.state.leftIntercepts += 1;
+        this.state.leftPostHitCurrentMovement = 0;
+        this.state.leftPostHitActive = true;
+        this.state.leftPostHitWindows += 1;
+        if (this.state.rightPostHitActive) {
+          this.state.rightPostHitMovement += this.state.rightPostHitCurrentMovement;
+        }
+        this.state.rightPostHitCurrentMovement = 0;
+        this.state.rightPostHitActive = false;
+        this.state.leftLateAdjustmentMovement = 0;
+        this.state.rightLateAdjustmentMovement = 0;
+        this.state.leftLateAdjustmentActive = false;
+        this.state.rightLateAdjustmentActive = false;
+      } else {
+        this.state.rightInterceptAdjustment += this.state.rightLateAdjustmentMovement;
+        this.state.rightIntercepts += 1;
+        this.state.rightPostHitCurrentMovement = 0;
+        this.state.rightPostHitActive = true;
+        this.state.rightPostHitWindows += 1;
+        if (this.state.leftPostHitActive) {
+          this.state.leftPostHitMovement += this.state.leftPostHitCurrentMovement;
+        }
+        this.state.leftPostHitCurrentMovement = 0;
+        this.state.leftPostHitActive = false;
+        this.state.leftLateAdjustmentMovement = 0;
+        this.state.rightLateAdjustmentMovement = 0;
+        this.state.leftLateAdjustmentActive = false;
+        this.state.rightLateAdjustmentActive = false;
+      }
 
       return side === 'left' ? this.config.reward.hitBall : 0;
     }
@@ -279,6 +405,8 @@ export class PongEnv {
 
   // 处理得分、终局判断以及下一球发球方向。
   private handleScore(scorer: PaddleSide): void {
+    this.finishPostHitWindows();
+
     if (scorer === 'left') this.state.leftScore += 1;
     if (scorer === 'right') this.state.rightScore += 1;
 
@@ -302,7 +430,28 @@ export class PongEnv {
     this.state.ball.vx = INITIAL_BALL_SPEED * direction;
     this.state.ball.vy = (Math.random() * INITIAL_VERTICAL_SPEED_RANGE - INITIAL_VERTICAL_SPEED_RANGE / 2) || 140;
     this.state.speedMultiplier = 1;
+    this.state.leftLateAdjustmentMovement = 0;
+    this.state.rightLateAdjustmentMovement = 0;
+    this.state.leftLateAdjustmentActive = false;
+    this.state.rightLateAdjustmentActive = false;
+    this.state.leftPostHitCurrentMovement = 0;
+    this.state.rightPostHitCurrentMovement = 0;
+    this.state.leftPostHitActive = false;
+    this.state.rightPostHitActive = false;
     this.state.trail = [];
+  }
+
+  private finishPostHitWindows(): void {
+    if (this.state.leftPostHitActive) {
+      this.state.leftPostHitMovement += this.state.leftPostHitCurrentMovement;
+    }
+    if (this.state.rightPostHitActive) {
+      this.state.rightPostHitMovement += this.state.rightPostHitCurrentMovement;
+    }
+    this.state.leftPostHitCurrentMovement = 0;
+    this.state.rightPostHitCurrentMovement = 0;
+    this.state.leftPostHitActive = false;
+    this.state.rightPostHitActive = false;
   }
 
   private clamp(value: number, min: number, max: number): number {

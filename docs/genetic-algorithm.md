@@ -2,6 +2,8 @@
 
 这份文档专门说明当前 Pong 工程里的遗传算法版本是怎么工作的、怎么训练、怎么加载结果，以及后续应该怎么继续迭代。
 
+如果你要看当前新增的强化学习版本，另见 `docs/q-learning.md`。
+
 ## 目标
 
 当前遗传算法的目标不是直接训练一个神经网络，而是优化一组“参数化规则策略”的参数，让左侧球拍在对抗固定右侧基线时表现更好。
@@ -135,7 +137,7 @@
 
 ## 前端训练
 
-页面里可以直接点 `Train GA`。
+页面里可以直接点 `Train Left GA`。
 
 作用：
 
@@ -268,12 +270,13 @@ npm run train:genetic
 
 当前页面支持两种方式：
 
-1. `Load Latest Model`
-   - 直接读取 `public/models/genetic-latest.json`
-2. `Import Model JSON`
+1. `Load Latest`
+   - 当前选择 `Genetic model` 时，会读取 `public/models/genetic-latest.json`
+2. `Import JSON`
    - 手动导入任意保存过的模型文件
 
-加载成功后，左侧策略会自动切到 `Genetic best`。
+导入逻辑现在会自动识别 GA 模型还是 Q-learning 模型。
+如果加载的是 GA 结果，策略会自动切到 `Genetic model`。
 
 ## 参数调优建议
 

@@ -1,14 +1,17 @@
 import {
   ParameterizedRuleAgent,
+  QLearningAgent,
   RuleBasedAgent,
   getBaselineProfile,
   type BaselineDifficulty,
+  type QLearningPolicy,
   type RuleGenome
 } from './agents';
 import { PongEnv } from './core/pongEnv';
 import { PongRenderer } from './core/renderer';
 import type { Agent, PongAction } from './core/types';
 import { GeneticTrainer, parseSavedGeneticModel } from './trainers/genetic';
+import { QLearningTrainer, parseSavedQLearningModel } from './trainers/qLearning';
 
 type ControlMode = 'human-vs-agent' | 'agent-vs-agent';
 
@@ -50,6 +53,7 @@ export function createApp(root: HTMLElement): void {
               <option value="human">Human</option>
               <option value="rule">Rule-based</option>
               <option value="genetic">Genetic model</option>
+              <option value="rl">RL model</option>
             </select>
           </label>
           <div class="side-actions">
@@ -69,6 +73,7 @@ export function createApp(root: HTMLElement): void {
           </label>
           <button class="primary" data-action="restart">Restart</button>
           <button class="secondary" data-action="train-genetic">Train Left GA</button>
+          <button class="secondary" data-action="train-q-learning">Train Left RL</button>
         </section>
 
         <section class="side-panel side-panel-right">
@@ -81,6 +86,7 @@ export function createApp(root: HTMLElement): void {
             <select data-right-agent>
               <option value="rule">Rule-based</option>
               <option value="genetic">Genetic model</option>
+              <option value="rl">RL model</option>
             </select>
           </label>
           <label class="field">
@@ -118,10 +124,10 @@ export function createApp(root: HTMLElement): void {
         </ul>
         <div class="training-card">
           <div class="training-head">
-            <strong>Genetic Baseline</strong>
+            <strong>Training Lab</strong>
             <span data-train-status>Idle</span>
           </div>
-          <pre data-train-output>点击 "Train GA" 运行 6 代遗传算法，训练左侧参数化策略去对抗右侧规则基线。</pre>
+          <pre data-train-output>点击 "Train Left GA" 或 "Train Left RL"。当前 RL 版本是离散状态的 tabular Q-learning，适合先把训练闭环跑通。</pre>
         </div>
       </section>
     </main>
@@ -137,6 +143,7 @@ export function createApp(root: HTMLElement): void {
   const difficultySelect = root.querySelector<HTMLSelectElement>('[data-difficulty]');
   const restartButton = root.querySelector<HTMLButtonElement>('[data-action="restart"]');
   const trainButton = root.querySelector<HTMLButtonElement>('[data-action="train-genetic"]');
+  const trainRlButton = root.querySelector<HTMLButtonElement>('[data-action="train-q-learning"]');
   const leftLoadLatestButton = root.querySelector<HTMLButtonElement>('[data-action="load-latest-model-left"]');
   const rightLoadLatestButton = root.querySelector<HTMLButtonElement>('[data-action="load-latest-model-right"]');
   const leftImportModelButton = root.querySelector<HTMLButtonElement>('[data-action="import-model-left"]');
@@ -157,6 +164,7 @@ export function createApp(root: HTMLElement): void {
     !difficultySelect ||
     !restartButton ||
     !trainButton ||
+    !trainRlButton ||
     !leftLoadLatestButton ||
     !rightLoadLatestButton ||
     !leftImportModelButton ||
@@ -178,8 +186,17 @@ export function createApp(root: HTMLElement): void {
   let baselineDifficulty: BaselineDifficulty = 'medium';
   let defaultAgent = createBaselineAgent(baselineDifficulty);
   let trainer = new GeneticTrainer({ opponentDifficulty: baselineDifficulty, winningScore, hitSpeedGain });
+  let qLearningTrainer = new QLearningTrainer({
+    opponentDifficulty: baselineDifficulty,
+    winningScore,
+    hitSpeedGain,
+    episodes: 800,
+    reportInterval: 50
+  });
   let leftGeneticAgent: Agent | null = null;
   let rightGeneticAgent: Agent | null = null;
+  let leftRlAgent: Agent | null = null;
+  let rightRlAgent: Agent | null = null;
   let training = false;
 
   // 根据 UI 选择器，解析某一侧当前应该使用的人类或智能体控制。
@@ -187,6 +204,7 @@ export function createApp(root: HTMLElement): void {
     const selected = side === 'left' ? leftAgentSelect.value : rightAgentSelect.value;
     if (selected === 'human') return null;
     if (selected === 'genetic') return side === 'left' ? leftGeneticAgent : rightGeneticAgent;
+    if (selected === 'rl') return side === 'left' ? leftRlAgent : rightRlAgent;
     return defaultAgent;
   };
 
@@ -236,10 +254,17 @@ export function createApp(root: HTMLElement): void {
 
   const rebuildTrainer = (): void => {
     trainer = new GeneticTrainer({ opponentDifficulty: baselineDifficulty, winningScore, hitSpeedGain });
+    qLearningTrainer = new QLearningTrainer({
+      opponentDifficulty: baselineDifficulty,
+      winningScore,
+      hitSpeedGain,
+      episodes: 800,
+      reportInterval: 50
+    });
   };
 
   const syncDifficultyControl = (): void => {
-    difficultySelect.disabled = rightAgentSelect.value !== 'rule';
+    difficultySelect.disabled = !['rule', 'rl'].includes(rightAgentSelect.value);
   };
 
   // 把加载或训练得到的基因挂到指定一侧策略上。
@@ -258,17 +283,54 @@ export function createApp(root: HTMLElement): void {
     restart();
   };
 
+  const applyLoadedQPolicy = (side: 'left' | 'right', policy: QLearningPolicy, source: string): void => {
+    if (side === 'left') {
+      leftRlAgent = new QLearningAgent(policy, 'Left Q-learning');
+      leftAgentSelect.value = 'rl';
+    } else {
+      rightRlAgent = new QLearningAgent(policy, 'Right Q-learning');
+      rightAgentSelect.value = 'rl';
+      syncDifficultyControl();
+    }
+
+    trainingStatusEl.textContent = `Loaded (${source} -> ${side === 'left' ? 'left' : 'right'})`;
+    trainingOutputEl.textContent =
+      `已加载 ${side === 'left' ? '左侧' : '右侧'} Q-learning 模型。\n\n` +
+      `states=${Object.keys(policy.qTable).length}\n` +
+      `buckets=${Object.values(policy.buckets).join('/')}`;
+    restart();
+  };
+
+  const parseAndApplyModel = (side: 'left' | 'right', input: string, source: string): void => {
+    try {
+      const geneticModel = parseSavedGeneticModel(input);
+      applyLoadedGenome(side, geneticModel.genome, source);
+      return;
+    } catch {}
+
+    const qLearningModel = parseSavedQLearningModel(input);
+    applyLoadedQPolicy(side, {
+      buckets: qLearningModel.buckets,
+      qTable: qLearningModel.qTable
+    }, source);
+  };
+
   const loadLatestModelTo = async (side: 'left' | 'right'): Promise<void> => {
     const button = side === 'left' ? leftLoadLatestButton : rightLoadLatestButton;
+    const selected = side === 'left' ? leftAgentSelect.value : rightAgentSelect.value;
+    const latestPath = selected === 'rl' ? '/models/q-learning-latest.json' : '/models/genetic-latest.json';
     button.disabled = true;
     try {
-      const response = await fetch('/models/genetic-latest.json', { cache: 'no-store' });
+      const response = await fetch(latestPath, { cache: 'no-store' });
       if (!response.ok) {
-        throw new Error('Latest model not found. Run `npm run train:genetic` first.');
+        throw new Error(
+          selected === 'rl'
+            ? 'Latest RL model not found. Run `npm run train:q-learning` first.'
+            : 'Latest genetic model not found. Run `npm run train:genetic` first.'
+        );
       }
 
-      const model = parseSavedGeneticModel(await response.text());
-      applyLoadedGenome(side, model.genome, 'latest');
+      parseAndApplyModel(side, await response.text(), 'latest');
     } catch (error) {
       trainingStatusEl.textContent = 'Load failed';
       trainingOutputEl.textContent = error instanceof Error ? error.message : '加载模型失败';
@@ -279,8 +341,7 @@ export function createApp(root: HTMLElement): void {
 
   const importModelTo = async (side: 'left' | 'right', file: File): Promise<void> => {
     try {
-      const model = parseSavedGeneticModel(await file.text());
-      applyLoadedGenome(side, model.genome, file.name);
+      parseAndApplyModel(side, await file.text(), file.name);
     } catch (error) {
       trainingStatusEl.textContent = 'Import failed';
       trainingOutputEl.textContent = error instanceof Error ? error.message : '导入模型失败';
@@ -311,35 +372,94 @@ export function createApp(root: HTMLElement): void {
     // 在前端线程里运行一个小规模遗传算法演示。
     training = true;
     trainButton.disabled = true;
+    trainRlButton.disabled = true;
     trainingStatusEl.textContent = 'Training';
     trainingOutputEl.textContent = '初始化种群并开始评估...\n';
     rebuildTrainer();
 
-    const report = await trainer.train((generationReport) => {
-      trainingOutputEl.textContent =
-        `generation=${generationReport.generation}\n` +
-        `bestFitness=${generationReport.best.fitness.toFixed(3)}\n` +
-        `averageFitness=${generationReport.averageFitness.toFixed(3)}\n` +
-        `record=${generationReport.best.wins}-${generationReport.best.draws}-${generationReport.best.losses}\n` +
-        `averageHits=${generationReport.best.averageHits.toFixed(1)}\n` +
-        `averageSteps=${generationReport.best.averageSteps.toFixed(1)}\n\n` +
-        renderGenomeSummary(generationReport.best.genome);
-    });
+    try {
+      const report = await trainer.train((generationReport) => {
+        trainingOutputEl.textContent =
+          `generation=${generationReport.generation}\n` +
+          `bestFitness=${generationReport.best.fitness.toFixed(3)}\n` +
+          `averageFitness=${generationReport.averageFitness.toFixed(3)}\n` +
+          `record=${generationReport.best.wins}-${generationReport.best.draws}-${generationReport.best.losses}\n` +
+          `averageHits=${generationReport.best.averageHits.toFixed(1)}\n` +
+          `averageMovement=${generationReport.best.averageMovement.toFixed(1)}\n` +
+          `averageLateAdjustment=${generationReport.best.averageInterceptAdjustment.toFixed(1)}\n` +
+          `averagePostHitMovement=${generationReport.best.averagePostHitMovement.toFixed(1)}\n` +
+          `averageSteps=${generationReport.best.averageSteps.toFixed(1)}\n\n` +
+          renderGenomeSummary(generationReport.best.genome);
+      });
 
-    leftGeneticAgent = new ParameterizedRuleAgent(report.best.genome, 'Left genetic');
-    leftAgentSelect.value = 'genetic';
-    trainingStatusEl.textContent = `Done (Gen ${report.generation})`;
-    trainingOutputEl.textContent =
-      `训练完成，已把最佳个体挂到左侧策略。\n\n` +
-      `bestFitness=${report.best.fitness.toFixed(3)}\n` +
-      `averageFitness=${report.averageFitness.toFixed(3)}\n` +
-      `record=${report.best.wins}-${report.best.draws}-${report.best.losses}\n` +
-      `averageHits=${report.best.averageHits.toFixed(1)}\n` +
-      `averageSteps=${report.best.averageSteps.toFixed(1)}\n\n` +
-      renderGenomeSummary(report.best.genome);
-    training = false;
-    trainButton.disabled = false;
-    restart();
+      leftGeneticAgent = new ParameterizedRuleAgent(report.best.genome, 'Left genetic');
+      leftAgentSelect.value = 'genetic';
+      trainingStatusEl.textContent = `Done (Gen ${report.generation})`;
+      trainingOutputEl.textContent =
+        `训练完成，已把最佳个体挂到左侧策略。\n\n` +
+        `bestFitness=${report.best.fitness.toFixed(3)}\n` +
+        `averageFitness=${report.averageFitness.toFixed(3)}\n` +
+        `record=${report.best.wins}-${report.best.draws}-${report.best.losses}\n` +
+        `averageHits=${report.best.averageHits.toFixed(1)}\n` +
+        `averageMovement=${report.best.averageMovement.toFixed(1)}\n` +
+        `averageLateAdjustment=${report.best.averageInterceptAdjustment.toFixed(1)}\n` +
+        `averagePostHitMovement=${report.best.averagePostHitMovement.toFixed(1)}\n` +
+        `averageSteps=${report.best.averageSteps.toFixed(1)}\n\n` +
+        renderGenomeSummary(report.best.genome);
+      restart();
+    } catch (error) {
+      trainingStatusEl.textContent = 'Training failed';
+      trainingOutputEl.textContent = error instanceof Error ? error.message : '遗传算法训练失败';
+    } finally {
+      training = false;
+      trainButton.disabled = false;
+      trainRlButton.disabled = false;
+    }
+  });
+  trainRlButton.addEventListener('click', async () => {
+    if (training) return;
+
+    training = true;
+    trainButton.disabled = true;
+    trainRlButton.disabled = true;
+    trainingStatusEl.textContent = 'Training';
+    trainingOutputEl.textContent = '初始化 Q-table 并开始训练...\n';
+    rebuildTrainer();
+
+    try {
+      const result = await qLearningTrainer.train((report) => {
+        trainingOutputEl.textContent =
+          `episode=${report.episode}\n` +
+          `epsilon=${report.epsilon.toFixed(3)}\n` +
+          `averageReward=${report.averageReward.toFixed(3)}\n` +
+          `averageSteps=${report.averageSteps.toFixed(1)}\n` +
+          `wins=${report.wins}\n` +
+          `losses=${report.losses}\n` +
+          `qStates=${report.qStates}\n` +
+          `buckets=${Object.values(qLearningTrainer.config.buckets).join('/')}`;
+      });
+
+      leftRlAgent = new QLearningAgent(result.policy, 'Left Q-learning');
+      leftAgentSelect.value = 'rl';
+      trainingStatusEl.textContent = `Done (Ep ${result.episode})`;
+      trainingOutputEl.textContent =
+        `Q-learning 训练完成，已把策略挂到左侧。\n\n` +
+        `epsilon=${result.epsilon.toFixed(3)}\n` +
+        `averageReward=${result.averageReward.toFixed(3)}\n` +
+        `averageSteps=${result.averageSteps.toFixed(1)}\n` +
+        `wins=${result.wins}\n` +
+        `losses=${result.losses}\n` +
+        `qStates=${result.qStates}\n` +
+        `buckets=${Object.values(result.policy.buckets).join('/')}`;
+      restart();
+    } catch (error) {
+      trainingStatusEl.textContent = 'Training failed';
+      trainingOutputEl.textContent = error instanceof Error ? error.message : 'Q-learning 训练失败';
+    } finally {
+      training = false;
+      trainButton.disabled = false;
+      trainRlButton.disabled = false;
+    }
   });
   leftLoadLatestButton.addEventListener('click', () => {
     void loadLatestModelTo('left');

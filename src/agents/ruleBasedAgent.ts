@@ -114,7 +114,7 @@ export function getBaselineProfile(difficulty: BaselineDifficulty): {
       };
     case 'hard':
       return {
-        speedScale: 2,
+        speedScale: 1.6,
         label: 'Hard baseline',
         agentOptions: {
           deadZone: 0.01,
@@ -127,7 +127,7 @@ export function getBaselineProfile(difficulty: BaselineDifficulty): {
     case 'medium':
     default:
       return {
-        speedScale: 0.9,
+        speedScale: 1,
         label: 'Medium baseline',
         agentOptions: {
           deadZone: 0.028,

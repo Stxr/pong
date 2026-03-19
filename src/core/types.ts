@@ -50,6 +50,12 @@ export interface PongStepResult {
     scorer: PaddleSide | null;
     rallyHits: number;
     totalHits: number;
+    leftMovement: number;
+    rightMovement: number;
+    leftInterceptAdjustment: number;
+    leftIntercepts: number;
+    leftPostHitMovement: number;
+    leftPostHitWindows: number;
     leftScore: number;
     rightScore: number;
   };
@@ -69,6 +75,12 @@ export interface PongSnapshot {
   rightScore: number;
   rallyHits: number;
   totalHits: number;
+  leftMovement: number;
+  rightMovement: number;
+  leftInterceptAdjustment: number;
+  leftIntercepts: number;
+  leftPostHitMovement: number;
+  leftPostHitWindows: number;
   left: PaddleState;
   right: PaddleState;
   ball: BallState;
