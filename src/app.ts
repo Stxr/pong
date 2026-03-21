@@ -1,16 +1,25 @@
 import {
+  DqnAgent,
+  DqnTfjsAgent,
   ParameterizedRuleAgent,
+  PpoTfjsAgent,
   QLearningAgent,
   RuleBasedAgent,
   getBaselineProfile,
   type BaselineDifficulty,
+  type DqnPolicy,
+  type DqnTfjsPolicy,
+  type PpoTfjsPolicy,
   type QLearningPolicy,
   type RuleGenome
 } from './agents';
 import { PongEnv } from './core/pongEnv';
 import { PongRenderer } from './core/renderer';
 import type { Agent, PongAction } from './core/types';
+import { parseSavedDqnModel } from './trainers/dqn';
+import { parseSavedDqnTfjsModel } from './trainers/dqnTfjs';
 import { GeneticTrainer, parseSavedGeneticModel } from './trainers/genetic';
+import { parseSavedPpoTfjsModel } from './trainers/ppoTfjs';
 import { QLearningTrainer, parseSavedQLearningModel } from './trainers/qLearning';
 
 type ControlMode = 'human-vs-agent' | 'agent-vs-agent';
@@ -53,7 +62,10 @@ export function createApp(root: HTMLElement): void {
               <option value="human">Human</option>
               <option value="rule">Rule-based</option>
               <option value="genetic">Genetic model</option>
-              <option value="rl">RL model</option>
+              <option value="rl">Q-learning model</option>
+              <option value="dqn">DQN model</option>
+              <option value="dqn-tfjs">tfjs Double DQN</option>
+              <option value="ppo-tfjs">tfjs PPO</option>
             </select>
           </label>
           <div class="side-actions">
@@ -86,7 +98,10 @@ export function createApp(root: HTMLElement): void {
             <select data-right-agent>
               <option value="rule">Rule-based</option>
               <option value="genetic">Genetic model</option>
-              <option value="rl">RL model</option>
+              <option value="rl">Q-learning model</option>
+              <option value="dqn">DQN model</option>
+              <option value="dqn-tfjs">tfjs Double DQN</option>
+              <option value="ppo-tfjs">tfjs PPO</option>
             </select>
           </label>
           <label class="field">
@@ -127,7 +142,7 @@ export function createApp(root: HTMLElement): void {
             <strong>Training Lab</strong>
             <span data-train-status>Idle</span>
           </div>
-          <pre data-train-output>点击 "Train Left GA" 或 "Train Left RL"。当前 RL 版本是离散状态的 tabular Q-learning，适合先把训练闭环跑通。</pre>
+          <pre data-train-output>点击 "Train Left GA" 或 "Train Left RL"。当前训练按钮仍然对应 GA / tabular Q-learning；新的 tfjs Double DQN / PPO 通过脚本离线训练后，可在这里 Load Latest 或 Import JSON 做对比。</pre>
         </div>
       </section>
     </main>
@@ -197,6 +212,12 @@ export function createApp(root: HTMLElement): void {
   let rightGeneticAgent: Agent | null = null;
   let leftRlAgent: Agent | null = null;
   let rightRlAgent: Agent | null = null;
+  let leftDqnAgent: Agent | null = null;
+  let rightDqnAgent: Agent | null = null;
+  let leftDqnTfjsAgent: Agent | null = null;
+  let rightDqnTfjsAgent: Agent | null = null;
+  let leftPpoTfjsAgent: Agent | null = null;
+  let rightPpoTfjsAgent: Agent | null = null;
   let training = false;
 
   // 根据 UI 选择器，解析某一侧当前应该使用的人类或智能体控制。
@@ -205,6 +226,9 @@ export function createApp(root: HTMLElement): void {
     if (selected === 'human') return null;
     if (selected === 'genetic') return side === 'left' ? leftGeneticAgent : rightGeneticAgent;
     if (selected === 'rl') return side === 'left' ? leftRlAgent : rightRlAgent;
+    if (selected === 'dqn') return side === 'left' ? leftDqnAgent : rightDqnAgent;
+    if (selected === 'dqn-tfjs') return side === 'left' ? leftDqnTfjsAgent : rightDqnTfjsAgent;
+    if (selected === 'ppo-tfjs') return side === 'left' ? leftPpoTfjsAgent : rightPpoTfjsAgent;
     return defaultAgent;
   };
 
@@ -301,6 +325,63 @@ export function createApp(root: HTMLElement): void {
     restart();
   };
 
+  const applyLoadedDqnPolicy = (side: 'left' | 'right', policy: DqnPolicy, source: string): void => {
+    if (side === 'left') {
+      leftDqnAgent = new DqnAgent(policy, 'Left DQN');
+      leftAgentSelect.value = 'dqn';
+    } else {
+      rightDqnAgent = new DqnAgent(policy, 'Right DQN');
+      rightAgentSelect.value = 'dqn';
+      syncDifficultyControl();
+    }
+
+    trainingStatusEl.textContent = `Loaded (${source} -> ${side === 'left' ? 'left' : 'right'})`;
+    trainingOutputEl.textContent =
+      `已加载 ${side === 'left' ? '左侧' : '右侧'} 旧版 DQN 模型。\n\n` +
+      `hidden=${policy.weights.hiddenSize}\n` +
+      `input=${policy.weights.inputSize}\n` +
+      `output=${policy.weights.outputSize}`;
+    restart();
+  };
+
+  const applyLoadedDqnTfjsPolicy = (side: 'left' | 'right', policy: DqnTfjsPolicy, source: string): void => {
+    if (side === 'left') {
+      leftDqnTfjsAgent = new DqnTfjsAgent(policy, 'Left tfjs Double DQN');
+      leftAgentSelect.value = 'dqn-tfjs';
+    } else {
+      rightDqnTfjsAgent = new DqnTfjsAgent(policy, 'Right tfjs Double DQN');
+      rightAgentSelect.value = 'dqn-tfjs';
+      syncDifficultyControl();
+    }
+
+    trainingStatusEl.textContent = `Loaded (${source} -> ${side === 'left' ? 'left' : 'right'})`;
+    trainingOutputEl.textContent =
+      `已加载 ${side === 'left' ? '左侧' : '右侧'} tfjs Double DQN 模型。\n\n` +
+      `hidden=${policy.weights.hiddenSize}\n` +
+      `input=${policy.weights.inputSize}\n` +
+      `output=${policy.weights.outputSize}`;
+    restart();
+  };
+
+  const applyLoadedPpoTfjsPolicy = (side: 'left' | 'right', policy: PpoTfjsPolicy, source: string): void => {
+    if (side === 'left') {
+      leftPpoTfjsAgent = new PpoTfjsAgent(policy, 'Left tfjs PPO');
+      leftAgentSelect.value = 'ppo-tfjs';
+    } else {
+      rightPpoTfjsAgent = new PpoTfjsAgent(policy, 'Right tfjs PPO');
+      rightAgentSelect.value = 'ppo-tfjs';
+      syncDifficultyControl();
+    }
+
+    trainingStatusEl.textContent = `Loaded (${source} -> ${side === 'left' ? 'left' : 'right'})`;
+    trainingOutputEl.textContent =
+      `已加载 ${side === 'left' ? '左侧' : '右侧'} tfjs PPO 模型。\n\n` +
+      `hidden=${policy.actor.hiddenSize}\n` +
+      `input=${policy.actor.inputSize}\n` +
+      `output=${policy.actor.outputSize}`;
+    restart();
+  };
+
   const parseAndApplyModel = (side: 'left' | 'right', input: string, source: string): void => {
     try {
       const geneticModel = parseSavedGeneticModel(input);
@@ -308,17 +389,56 @@ export function createApp(root: HTMLElement): void {
       return;
     } catch {}
 
-    const qLearningModel = parseSavedQLearningModel(input);
-    applyLoadedQPolicy(side, {
-      buckets: qLearningModel.buckets,
-      qTable: qLearningModel.qTable
+    try {
+      const qLearningModel = parseSavedQLearningModel(input);
+      applyLoadedQPolicy(side, {
+        buckets: qLearningModel.buckets,
+        qTable: qLearningModel.qTable
+      }, source);
+      return;
+    } catch {}
+
+    try {
+      const dqnModel = parseSavedDqnModel(input);
+      applyLoadedDqnPolicy(side, {
+        observationMean: dqnModel.observationMean,
+        observationScale: dqnModel.observationScale,
+        weights: dqnModel.weights
+      }, source);
+      return;
+    } catch {}
+
+    try {
+      const dqnTfjsModel = parseSavedDqnTfjsModel(input);
+      applyLoadedDqnTfjsPolicy(side, {
+        observationMean: dqnTfjsModel.observationMean,
+        observationScale: dqnTfjsModel.observationScale,
+        weights: dqnTfjsModel.weights
+      }, source);
+      return;
+    } catch {}
+
+    const ppoTfjsModel = parseSavedPpoTfjsModel(input);
+    applyLoadedPpoTfjsPolicy(side, {
+      observationMean: ppoTfjsModel.observationMean,
+      observationScale: ppoTfjsModel.observationScale,
+      actor: ppoTfjsModel.actor
     }, source);
   };
 
   const loadLatestModelTo = async (side: 'left' | 'right'): Promise<void> => {
     const button = side === 'left' ? leftLoadLatestButton : rightLoadLatestButton;
     const selected = side === 'left' ? leftAgentSelect.value : rightAgentSelect.value;
-    const latestPath = selected === 'rl' ? '/models/q-learning-latest.json' : '/models/genetic-latest.json';
+    const latestPath =
+      selected === 'rl'
+        ? '/models/q-learning-latest.json'
+        : selected === 'dqn'
+          ? '/models/dqn-latest.json'
+          : selected === 'dqn-tfjs'
+            ? '/models/dqn-tfjs-latest.json'
+            : selected === 'ppo-tfjs'
+              ? '/models/ppo-tfjs-latest.json'
+            : '/models/genetic-latest.json';
     button.disabled = true;
     try {
       const response = await fetch(latestPath, { cache: 'no-store' });
@@ -326,6 +446,12 @@ export function createApp(root: HTMLElement): void {
         throw new Error(
           selected === 'rl'
             ? 'Latest RL model not found. Run `npm run train:q-learning` first.'
+            : selected === 'dqn'
+              ? 'Latest DQN model not found. Run `npm run train:dqn` first.'
+              : selected === 'dqn-tfjs'
+                ? 'Latest tfjs Double DQN model not found. Run `npm run train:dqn-tfjs` first.'
+                : selected === 'ppo-tfjs'
+                  ? 'Latest tfjs PPO model not found. Run `npm run train:ppo-tfjs` first.'
             : 'Latest genetic model not found. Run `npm run train:genetic` first.'
         );
       }

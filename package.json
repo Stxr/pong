@@ -11,7 +11,12 @@
     "train:q-learning": "tsx scripts/train-q-learning.ts",
     "benchmark:q-learning": "tsx scripts/benchmark-q-learning.ts",
     "train:dqn": "tsx scripts/train-dqn.ts",
-    "benchmark:dqn": "tsx scripts/benchmark-dqn.ts"
+    "benchmark:dqn": "tsx scripts/benchmark-dqn.ts",
+    "train:dqn-tfjs": "tsx scripts/train-dqn-tfjs.ts",
+    "benchmark:dqn-tfjs": "tsx scripts/benchmark-dqn-tfjs.ts",
+    "train:ppo-tfjs": "tsx scripts/train-ppo-tfjs.ts",
+    "benchmark:ppo-tfjs": "tsx scripts/benchmark-ppo-tfjs.ts",
+    "search:genetic-hard": "tsx scripts/search-genetic-hard.ts"
   },
   "devDependencies": {
     "@types/node": "^24.3.0",
@@ -20,6 +25,8 @@
     "vite": "^7.1.3"
   },
   "dependencies": {
+    "@tensorflow/tfjs": "^4.22.0",
+    "@tensorflow/tfjs-node": "^4.22.0",
     "dotenv": "^17.3.1"
   }
 }

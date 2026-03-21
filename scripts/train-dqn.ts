@@ -3,13 +3,13 @@ import { readFile } from 'node:fs/promises';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { ParameterizedRuleAgent, type BaselineDifficulty } from '../src/agents/index.ts';
-import { DqnTrainer, buildSavedDqnModel } from '../src/trainers/dqn/index.ts';
+import { DqnTrainer, buildSavedDqnModel, parseSavedDqnModel } from '../src/trainers/dqn/index.ts';
 import { parseSavedGeneticModel } from '../src/trainers/genetic/index.ts';
 
 loadDotenv();
 
 async function main(): Promise<void> {
-  const baseConfig = {
+  let baseConfig = {
     episodes: readNumberEnv('DQN_EPISODES', 15000),
     learningRate: readNumberEnv('DQN_LR', 0.0009),
     discountFactor: readNumberEnv('DQN_GAMMA', 0.99),
@@ -31,6 +31,22 @@ async function main(): Promise<void> {
   const opponentSequence = readDifficultyListEnv('DQN_OPPONENT_SEQUENCE');
   const stageEpisodes = readNumberEnv('DQN_STAGE_EPISODES', 5000);
   const teacherModelPath = readStringEnv('DQN_TEACHER_MODEL');
+  const initModelPath = readStringEnv('DQN_INIT_MODEL');
+
+  let carriedWeights: ReturnType<DqnTrainer['createAgent']>['policy']['weights'] | null = null;
+  if (initModelPath) {
+    const resolved = resolve(process.cwd(), initModelPath);
+    const model = parseSavedDqnModel(await readFile(resolved, 'utf8'));
+    baseConfig = {
+      ...baseConfig,
+      hiddenSize: model.config.hiddenSize
+    };
+    carriedWeights = model.weights;
+    console.log(`Loaded init model: ${resolved}`);
+    if (model.config.hiddenSize !== readNumberEnv('DQN_HIDDEN_SIZE', 32)) {
+      console.log(`Using hiddenSize=${model.config.hiddenSize} from init model`);
+    }
+  }
 
   console.log('Starting headless DQN training...');
   console.log(
@@ -42,11 +58,14 @@ async function main(): Promise<void> {
 
   if (opponentSequence.length === 0) {
     finalTrainer = new DqnTrainer(baseConfig);
-    await maybePretrainTeacher(finalTrainer, teacherModelPath, baseConfig);
+    if (carriedWeights) {
+      finalTrainer.loadPolicy({ weights: carriedWeights });
+    } else {
+      await maybePretrainTeacher(finalTrainer, teacherModelPath, baseConfig);
+    }
     result = await runTrainingStage(finalTrainer, finalTrainer.config.opponentDifficulty);
   } else {
     console.log(`curriculum=${opponentSequence.join(' -> ')} stageEpisodes=${stageEpisodes}`);
-    let carriedWeights: ReturnType<DqnTrainer['createAgent']>['policy']['weights'] | null = null;
     let latestResult = null;
     let latestTrainer: DqnTrainer | null = null;
 

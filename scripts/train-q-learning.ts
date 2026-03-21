@@ -1,13 +1,14 @@
 import { config as loadDotenv } from 'dotenv';
+import { readFile } from 'node:fs/promises';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import type { BaselineDifficulty } from '../src/agents/index.ts';
-import { QLearningTrainer, buildSavedQLearningModel } from '../src/trainers/qLearning/index.ts';
+import { QLearningTrainer, buildSavedQLearningModel, parseSavedQLearningModel } from '../src/trainers/qLearning/index.ts';
 
 loadDotenv();
 
 async function main(): Promise<void> {
-  const baseConfig = {
+  let baseConfig = {
     episodes: readNumberEnv('Q_LEARNING_EPISODES', 12000),
     learningRate: readNumberEnv('Q_LEARNING_LR', 0.1),
     discountFactor: readNumberEnv('Q_LEARNING_GAMMA', 0.985),
@@ -31,6 +32,22 @@ async function main(): Promise<void> {
   } satisfies ConstructorParameters<typeof QLearningTrainer>[0];
   const opponentSequence = readDifficultyListEnv('Q_LEARNING_OPPONENT_SEQUENCE');
   const stageEpisodes = readNumberEnv('Q_LEARNING_STAGE_EPISODES', 4000);
+  const initModelPath = readStringEnv('Q_LEARNING_INIT_MODEL');
+
+  let carriedPolicy: ReturnType<QLearningTrainer['createAgent']>['policy'] | null = null;
+  if (initModelPath) {
+    const resolved = resolve(process.cwd(), initModelPath);
+    const model = parseSavedQLearningModel(await readFile(resolved, 'utf8'));
+    baseConfig = {
+      ...baseConfig,
+      buckets: model.buckets
+    };
+    carriedPolicy = {
+      buckets: model.buckets,
+      qTable: model.qTable
+    };
+    console.log(`Loaded init model: ${resolved}`);
+  }
 
   console.log('Starting headless Q-learning training...');
   console.log(
@@ -42,10 +59,12 @@ async function main(): Promise<void> {
 
   if (opponentSequence.length === 0) {
     finalTrainer = new QLearningTrainer(baseConfig);
+    if (carriedPolicy) {
+      finalTrainer.loadPolicy(carriedPolicy);
+    }
     result = await runTrainingStage(finalTrainer, finalTrainer.config.opponentDifficulty);
   } else {
     console.log(`curriculum=${opponentSequence.join(' -> ')} stageEpisodes=${stageEpisodes}`);
-    let carriedPolicy: ReturnType<QLearningTrainer['createAgent']>['policy'] | null = null;
     let latestResult = null;
     let latestTrainer: QLearningTrainer | null = null;
 
@@ -133,6 +152,11 @@ function readDifficultyListEnv(name: string): BaselineDifficulty[] {
     .split(',')
     .map((item) => item.trim())
     .filter((item): item is BaselineDifficulty => item === 'easy' || item === 'medium' || item === 'hard');
+}
+
+function readStringEnv(name: string): string | undefined {
+  const raw = process.env[name]?.trim();
+  return raw ? raw : undefined;
 }
 
 void main().catch((error: unknown) => {

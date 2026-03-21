@@ -84,13 +84,15 @@ export class ParameterizedRuleAgent implements Agent {
     const ballIncoming = observation.ballVx < 0;
     if (!ballIncoming || observation.ballX > this.genome.attackWindow) return 0;
 
+    const proximity = 1 - observation.ballX / Math.max(this.genome.attackWindow, 0.001);
     const attackDirection = observation.ballY > 0.5 ? -1 : 1;
     const preferredOffset =
-      attackDirection * this.genome.attackOffsetScale +
+      attackDirection * this.genome.attackOffsetScale * (0.55 + proximity * 0.9) +
       this.genome.attackOffsetBias +
       observation.ballVy * 0.08;
     const targetHitPoint = observation.ballY + preferredOffset;
-    return (targetHitPoint - paddleCenter) * this.genome.attackBias;
+    const attackStrength = this.genome.attackBias * (0.45 + proximity * 0.95);
+    return (targetHitPoint - paddleCenter) * attackStrength;
   }
 }
 
@@ -114,7 +116,7 @@ export function getBaselineProfile(difficulty: BaselineDifficulty): {
       };
     case 'hard':
       return {
-        speedScale: 1.6,
+        speedScale: 1.2,
         label: 'Hard baseline',
         agentOptions: {
           deadZone: 0.01,

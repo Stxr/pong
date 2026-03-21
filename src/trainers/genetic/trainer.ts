@@ -89,15 +89,15 @@ const DEFAULT_CONFIG: GeneticTrainingConfig = {
 
 // 每个基因允许取值的上下界，防止训练结果落到不合理区间。
 const GENOME_LIMITS: Record<keyof RuleGenome, [number, number]> = {
-  deadZone: [0.002, 0.08],
-  trackingWeight: [0.4, 2.4],
-  velocityWeight: [-0.8, 0.8],
-  homeBias: [0, 1.2],
-  homeTarget: [0.15, 0.85],
-  attackBias: [0.2, 2.2],
-  attackWindow: [0.08, 0.42],
-  attackOffsetScale: [0.02, 0.22],
-  attackOffsetBias: [-0.12, 0.12]
+  deadZone: [0.001, 0.08],
+  trackingWeight: [0.2, 2.6],
+  velocityWeight: [-1.2, 1.2],
+  homeBias: [0, 1.8],
+  homeTarget: [0.1, 0.9],
+  attackBias: [0.2, 3.2],
+  attackWindow: [0.06, 0.5],
+  attackOffsetScale: [0.01, 0.28],
+  attackOffsetBias: [-0.18, 0.18]
 };
 
 // 使用遗传算法搜索一组更优的规则参数。

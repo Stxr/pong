@@ -1,0 +1,42 @@
+{
+  "algorithm": "genetic-rule-agent",
+  "version": 1,
+  "createdAt": "2026-03-19T15:07:00.206Z",
+  "genome": {
+    "deadZone": 0.018582775750502396,
+    "trackingWeight": 0.5873282546977641,
+    "velocityWeight": 0.47920292159233036,
+    "homeBias": 1.1121439958218953,
+    "homeTarget": 0.4789429648413605,
+    "attackBias": 2.2,
+    "attackWindow": 0.1607066540037862,
+    "attackOffsetScale": 0.052101360691628976,
+    "attackOffsetBias": 0.0046651013852471975
+  },
+  "config": {
+    "populationSize": 40,
+    "eliteCount": 10,
+    "mutationRate": 0.24,
+    "mutationScale": 0.09,
+    "evaluationMatches": 36,
+    "generations": 40,
+    "winningScore": 7,
+    "hitSpeedGain": 0.06,
+    "maxStepsPerMatch": 24000,
+    "opponentDifficulty": "hard"
+  },
+  "report": {
+    "generation": 40,
+    "bestFitness": -1763.5954712722341,
+    "averageFitness": -2339.2320183624292,
+    "wins": 26,
+    "draws": 0,
+    "losses": 10,
+    "averageRally": 0,
+    "averageHits": 223.63888888888889,
+    "averageMovement": 84284.30555555184,
+    "averageInterceptAdjustment": 74.17594195729241,
+    "averagePostHitMovement": 381.7668398054248,
+    "averageSteps": 19286.416666666668
+  }
+}

@@ -8,6 +8,8 @@
 - [Q-learning 训练说明](./docs/q-learning.md)
 - [Q-learning 迭代记录](./docs/q-learning-iteration-log.md)
 - [DQN 训练说明](./docs/dqn.md)
+- [tfjs Double DQN 训练说明](./docs/dqn-tfjs.md)
+- [PPO tfjs 训练说明](./docs/ppo-tfjs.md)
 - [DQN 迭代记录](./docs/dqn-iteration-log.md)
 
 ## 为什么这次改造值得做
@@ -74,6 +76,8 @@ while (true) {
 - `.env` 默认走课程训练：`easy -> easy -> medium -> medium -> hard`
 - 这版适合先验证 reward、状态设计和训练闭环；如果效果稳定，再往 DQN 升级
 - DQN 第一版也已接入，但当前迭代记录显示它还没有稳定打赢 `hard`
+- 新增一版独立的 `tfjs Double DQN` 对比实现，训练命令是 `npm run train:dqn-tfjs`
+- 现在又新增了一条并行的 `tfjs PPO` 主线，训练命令是 `npm run train:ppo-tfjs`
 
 ### 遗传算法
 
@@ -116,6 +120,8 @@ npm run dev
 ```bash
 npm run train:genetic
 npm run train:q-learning
+npm run train:dqn-tfjs
+npm run train:ppo-tfjs
 ```
 
 也可以通过 `.env` 配置遗传训练参数：
